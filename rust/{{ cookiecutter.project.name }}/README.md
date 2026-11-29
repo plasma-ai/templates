@@ -88,7 +88,8 @@ rustup toolchain install
 ```
 
 The tests need cargo-nextest, and the supply-chain checks need cargo-deny and
-cargo-shear. Install each at the version the workflows pin.
+cargo-shear. Install each at the version the workflows pin. Reviewing a changed
+snapshot needs cargo-insta, which no workflow installs.
 
 Run `install.sh` in the repository root. With no environment active it creates
 and uses a local `.venv`; with one active (e.g. pyenv) it installs into that
