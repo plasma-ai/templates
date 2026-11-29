@@ -9,7 +9,7 @@ use crate::command::Command;
 
 /// {{ cookiecutter.project.title }} command-line interface
 #[derive(Debug, Parser)]
-#[command(name = "{{ cookiecutter.project.name }}", version)]
+#[command(name = "{{ cookiecutter.project.name }}", version, arg_required_else_help = true)]
 pub(crate) struct Cli {
     #[command(flatten)]
     pub(crate) global: GlobalArgs,
