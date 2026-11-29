@@ -30,6 +30,9 @@ below):
 # install the pinned Rust toolchain (reads rust-toolchain.toml)
 rustup toolchain install
 
+# install the cargo tools, at the versions the workflows' tool: lines name
+cargo install --locked cargo-nextest@<version> cargo-deny@<version> cargo-shear@<version>
+
 # install dev dependencies and the binary (creates a .venv if none is active)
 ./install.sh --groups=lint,docs
 
