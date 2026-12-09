@@ -6,7 +6,7 @@ import functools
 import os
 import sys
 from collections.abc import Callable
-from typing import Any
+from typing import Any, TextIO
 
 import typer
 
@@ -23,7 +23,9 @@ def command(
     A command error prints ``Error: <message>`` on stderr and exits 2,
     beside typer's own usage errors, so exit 1 is left to mean exactly
     the command's own nonzero outcome and a script gating on one can
-    never read a failed run as the other.
+    never read a failed run as the other. A failed write to stdout is a
+    command error too, apart from a reader closing the pipe, which ends
+    the run with 0.
     """
 
     def decorator(f: Callable, /) -> Callable:
@@ -43,10 +45,19 @@ def command(
                 # a downstream reader closed the pipe (not an error):
                 # point stdout at devnull so the interpreter's exit
                 # flush stays quiet, and end the pipeline successfully
-                devnull = os.open(os.devnull, os.O_WRONLY)
-                os.dup2(devnull, sys.stdout.fileno())
+                _point_at_null_device(sys.stdout)
                 raise SystemExit(0) from None
             except Exception as e:
+                # a stdout that cannot take what it holds (a full device, a
+                # descriptor not open for writing, a full non-blocking pipe)
+                # fails again at the interpreter's exit flush, which reports
+                # it after the error line and exits 120: point it at devnull;
+                # a stdout closed at startup is None, with nothing to flush
+                if sys.stdout is not None:
+                    try:
+                        sys.stdout.flush()
+                    except OSError:
+                        _point_at_null_device(sys.stdout)
                 error = type(e).__name__ if private else 'Error'
                 typer.echo(f'{error}: {e}', err=True)
                 raise SystemExit(2) from None
@@ -54,3 +65,17 @@ def command(
         return app.command(name, **kwargs)(wrapper)
 
     return decorator
+
+
+# ------ helper functions
+
+
+def _point_at_null_device(stream: TextIO) -> None:
+    """Point the descriptor under ``stream`` at the null device.
+
+    What the stream still holds then drains there, so neither a later
+    write nor the interpreter's flush at exit fails on the same bytes.
+    """
+    devnull = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(devnull, stream.fileno())
+    os.close(devnull)
