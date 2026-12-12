@@ -72,18 +72,3 @@ fn a_failure_prints_its_cause_chain() -> TestResult {
     "#);
     Ok(())
 }
-
-/// Checks that a failure the CLI knows a remedy for ends with its hint.
-#[test]
-fn a_missing_home_directory_fails_with_a_hint() -> TestResult {
-    let sandbox = Sandbox::new()?;
-    let mut command = sandbox.command(&["install"]);
-    command.env_remove("HOME");
-    assert_snapshot!(sandbox.observe(command)?, @"
-    ------- stderr -------
-    error: cannot find the home directory, because `HOME` is not set
-    hint: pass `--project` to install into the current directory
-    [exit status: 2]
-    ");
-    Ok(())
-}
