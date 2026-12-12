@@ -33,20 +33,76 @@ fn install_copies_the_bundled_skills_and_replaces_an_earlier_copy() -> TestResul
     Ok(())
 }
 
-/// Checks that agent directories linked to one place receive one copy.
+/// Checks that an install and a link make each agent's skills directory where
+/// the links on its path lead: a link to a folder not made yet makes that
+/// folder, and agent directories that lead to one place receive the skills
+/// once.
 #[test]
-fn install_writes_linked_agent_directories_once() -> TestResult {
-    let (_guard, root) = temp_root()?;
-    let claude = root.join(".claude/skills");
-    fs::create_dir_all(&claude)?;
-    fs::create_dir(root.join(".agents"))?;
-    unix::fs::symlink(&claude, root.join(".agents/skills"))?;
+fn skills_are_placed_where_the_links_on_an_agent_directory_lead() -> TestResult {
+    // Each case is a link under the root, its target, whether the target is
+    // made first, and the skills directories that receive the skills.
+    let cases: [(&str, &str, bool, &[&str]); 4] = [
+        (
+            ".agents/skills",
+            "../.claude/skills",
+            true,
+            &[".claude/skills"],
+        ),
+        (
+            ".claude/skills",
+            "../.agents/skills",
+            false,
+            &[".agents/skills"],
+        ),
+        (
+            ".claude/skills",
+            "../shared",
+            false,
+            &["shared", ".agents/skills"],
+        ),
+        (
+            ".claude",
+            "config/claude",
+            false,
+            &["config/claude/skills", ".agents/skills"],
+        ),
+    ];
+    let mut names = Vec::new();
+    for entry in fs::read_dir(skill::SOURCE_DIR)? {
+        names.push(entry?.file_name());
+    }
+    names.sort();
+    for (link, target, made, places) in cases {
+        for linking in [false, true] {
+            let (_guard, root) = temp_root()?;
+            let link = root.join(link);
+            let parent = link
+                .parent()
+                .context("a link under the root has a parent")?;
+            fs::create_dir_all(parent)?;
+            if made {
+                fs::create_dir_all(parent.join(target))?;
+            }
+            unix::fs::symlink(target, &link)?;
 
-    let installed = skill::install(&root)?;
-    let bundled = fs::read_dir(skill::SOURCE_DIR)?.count();
-    assert_eq!(installed.len(), bundled);
-    for skill in &installed {
-        assert_eq!(skill.path.parent(), Some(claude.as_path()));
+            let placed = if linking {
+                skill::link(Path::new(skill::SOURCE_DIR), &root)?
+            } else {
+                skill::install(&root)?
+            };
+            let paths: Vec<PathBuf> = placed.into_iter().map(|skill| skill.path).collect();
+            let mut expected = Vec::new();
+            for place in places {
+                for name in &names {
+                    expected.push(root.join(place).join(name));
+                }
+            }
+            let case = format!("{} -> {target}, linking: {linking}", link.display());
+            assert_eq!(paths, expected, "{case}");
+            for path in &paths {
+                assert!(path.join("SKILL.md").is_file(), "{case}");
+            }
+        }
     }
     Ok(())
 }

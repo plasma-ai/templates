@@ -1,6 +1,7 @@
 //! Tests for the `install` command.
 
 use std::fs;
+use std::os::unix;
 
 use insta::assert_snapshot;
 
@@ -52,6 +53,23 @@ fn link_points_the_agents_at_the_development_clone() -> TestResult {
         "{} should resolve",
         skill.display()
     );
+    Ok(())
+}
+
+/// Checks that an agent's skills directory that is a link to a folder not made
+/// yet, such as the other agent's, is followed and made, and that the skill
+/// lands there once.
+#[test]
+fn install_follows_a_skills_link_to_a_folder_not_made_yet() -> TestResult {
+    let sandbox = Sandbox::new()?;
+    fs::create_dir(sandbox.home().join(".claude"))?;
+    unix::fs::symlink("../.agents/skills", sandbox.home().join(".claude/skills"))?;
+    assert_snapshot!(sandbox.run(&["install"])?, @"
+    ------- stderr -------
+    Installed {{ cookiecutter.project.name }} -> [ROOT]/home/.agents/skills/{{ cookiecutter.project.name }}.
+    ");
+    let skill = sandbox.home().join(".claude/skills/{{ cookiecutter.project.name }}/SKILL.md");
+    assert!(skill.is_file(), "{} should exist", skill.display());
     Ok(())
 }
 
