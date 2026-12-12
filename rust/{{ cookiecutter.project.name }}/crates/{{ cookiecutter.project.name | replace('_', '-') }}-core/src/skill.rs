@@ -3,6 +3,8 @@
 use std::fs;
 use std::io;
 use std::os::unix;
+use std::path;
+use std::path::Component;
 use std::path::Path;
 use std::path::PathBuf;
 
@@ -24,6 +26,10 @@ pub const SOURCE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../{{ cook
 
 /// The skills directory of each agent, relative to the installation root.
 const AGENT_DIRS: [&str; 2] = [".claude/skills", ".agents/skills"];
+
+/// The most links [`resolve`] follows on one path, as many as Linux follows in
+/// one lookup.
+const MAX_LINKS: usize = 40;
 
 /// A bundled skill as written into one agent's skills directory.
 #[derive(Debug, PartialEq, Eq)]
@@ -71,8 +77,10 @@ pub enum LinkSkillsError {
 
 /// Installs every bundled skill for Claude Code and Codex under `root`.
 ///
-/// Each skill replaces whatever its directory held before. Agent directories
-/// that resolve to one place, through a symlink, are written once.
+/// Each skill replaces whatever its directory held before. An agent's skills
+/// directory is made where the links on its path lead, so a link to a folder
+/// not made yet makes that folder, and agent directories that resolve to one
+/// place are written once.
 ///
 /// # Errors
 ///
@@ -145,12 +153,14 @@ fn source_skills(source: &Path) -> Result<Vec<(String, PathBuf)>, PathError> {
     Ok(skills)
 }
 
-/// Creates the skills directory of each agent under `root` and returns their
-/// canonical paths, each once.
+/// Creates the skills directory of each agent under `root`, where the links on
+/// its path lead, and returns their canonical paths, each once.
 fn prepare_targets(root: &Path) -> Result<Vec<PathBuf>, PathError> {
     let mut targets = Vec::new();
     for dir in AGENT_DIRS {
-        let path = root.join(dir);
+        // `create_dir_all` takes a link to a folder not made yet for a file in
+        // its way, so the links are followed first.
+        let path = resolve(&root.join(dir))?;
         fs::create_dir_all(&path).with_path(&path)?;
         let target = fs::canonicalize(&path).with_path(&path)?;
         if !targets.contains(&target) {
@@ -158,6 +168,44 @@ fn prepare_targets(root: &Path) -> Result<Vec<PathBuf>, PathError> {
         }
     }
     Ok(targets)
+}
+
+/// Returns `path`, made absolute, with each link on it replaced by its target,
+/// as Python's `os.path.realpath` does.
+///
+/// A part that is not there is kept as it is, with the parts after it, so a
+/// link to a folder not made yet resolves to that folder. After [`MAX_LINKS`]
+/// links, a further link is kept as it is where the system can follow it, and
+/// the system's error for it, such as that of a loop of links, is returned
+/// where it cannot.
+fn resolve(path: &Path) -> Result<PathBuf, PathError> {
+    let mut rest = path::absolute(path).with_path(path)?;
+    let mut links = 0;
+    'walk: loop {
+        let mut resolved = PathBuf::new();
+        let mut parts = rest.components();
+        while let Some(part) = parts.next() {
+            if part == Component::ParentDir {
+                // The parts before it hold no link, so this is their parent.
+                resolved.pop();
+                continue;
+            }
+            resolved.push(part);
+            let target = match fs::read_link(&resolved) {
+                Ok(target) if links < MAX_LINKS => target,
+                Ok(_) => {
+                    fs::metadata(&resolved).with_path(&resolved)?;
+                    continue;
+                }
+                Err(_) => continue,
+            };
+            links += 1;
+            resolved.pop();
+            rest = resolved.join(target).join(parts.as_path());
+            continue 'walk;
+        }
+        return Ok(resolved);
+    }
 }
 
 /// Removes what `path` holds: a directory tree, a file or a link.

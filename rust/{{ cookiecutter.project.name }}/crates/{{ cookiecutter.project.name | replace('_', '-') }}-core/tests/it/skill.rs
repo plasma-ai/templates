@@ -2,12 +2,14 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::io;
 use std::os::unix;
 use std::path::Path;
 use std::path::PathBuf;
 
 use anyhow::Context as _;
 use {{ cookiecutter.project.name }}_core::skill;
+use {{ cookiecutter.project.name }}_core::skill::InstalledSkill;
 use {{ cookiecutter.project.name }}_core::skill::LinkSkillsError;
 use tempfile::TempDir;
 
@@ -33,20 +35,105 @@ fn install_copies_the_bundled_skills_and_replaces_an_earlier_copy() -> TestResul
     Ok(())
 }
 
-/// Checks that agent directories linked to one place receive one copy.
-#[test]
-fn install_writes_linked_agent_directories_once() -> TestResult {
-    let (_guard, root) = temp_root()?;
-    let claude = root.join(".claude/skills");
-    fs::create_dir_all(&claude)?;
-    fs::create_dir(root.join(".agents"))?;
-    unix::fs::symlink(&claude, root.join(".agents/skills"))?;
+/// The links under a root with their targets, the folders made first, and the
+/// skills directories that receive the skills, or `None` where the links form
+/// a loop.
+type LinkCase = (
+    &'static [(&'static str, &'static str)],
+    &'static [&'static str],
+    Option<&'static [&'static str]>,
+);
 
-    let installed = skill::install(&root)?;
-    let bundled = fs::read_dir(skill::SOURCE_DIR)?.count();
-    assert_eq!(installed.len(), bundled);
-    for skill in &installed {
-        assert_eq!(skill.path.parent(), Some(claude.as_path()));
+/// Checks that an install and a link make each agent's skills directory where
+/// the links on its path lead: a link to a folder not made yet makes that
+/// folder, agent directories that lead to one place receive the skills once,
+/// and a loop of links fails with the error the system gives for it.
+#[test]
+fn skills_are_placed_where_the_links_on_an_agent_directory_lead() -> TestResult {
+    let cases: [LinkCase; 5] = [
+        (
+            &[(".agents/skills", "../.claude/skills")],
+            &[".claude/skills"],
+            Some(&[".claude/skills"]),
+        ),
+        (
+            &[(".claude/skills", "../.agents/skills")],
+            &[],
+            Some(&[".agents/skills"]),
+        ),
+        (
+            &[(".claude/skills", "../shared")],
+            &[],
+            Some(&["shared", ".agents/skills"]),
+        ),
+        (
+            &[(".claude", "config/claude")],
+            &[],
+            Some(&["config/claude/skills", ".agents/skills"]),
+        ),
+        (
+            &[
+                (".claude/skills", "../.agents/skills"),
+                (".agents/skills", "../.claude/skills"),
+            ],
+            &[],
+            None,
+        ),
+    ];
+    let mut names = Vec::new();
+    for entry in fs::read_dir(skill::SOURCE_DIR)? {
+        names.push(entry?.file_name());
+    }
+    names.sort();
+    for (links, made, places) in cases {
+        for linking in [false, true] {
+            let (_guard, root) = temp_root()?;
+            for folder in made {
+                fs::create_dir_all(root.join(folder))?;
+            }
+            for (link, target) in links {
+                let link = root.join(link);
+                let parent = link
+                    .parent()
+                    .context("a link under the root has a parent")?;
+                fs::create_dir_all(parent)?;
+                unix::fs::symlink(target, &link)?;
+            }
+
+            let placed: TestResult<Vec<InstalledSkill>> = if linking {
+                skill::link(Path::new(skill::SOURCE_DIR), &root).map_err(Into::into)
+            } else {
+                skill::install(&root).map_err(Into::into)
+            };
+            let case = format!("{links:?}, linking: {linking}");
+            match places {
+                Some(places) => {
+                    let paths: Vec<PathBuf> = placed?.into_iter().map(|skill| skill.path).collect();
+                    let mut expected = Vec::new();
+                    for place in places {
+                        for name in &names {
+                            expected.push(root.join(place).join(name));
+                        }
+                    }
+                    assert_eq!(paths, expected, "{case}");
+                    for path in &paths {
+                        assert!(path.join("SKILL.md").is_file(), "{case}");
+                    }
+                }
+                None => {
+                    let looped = fs::metadata(root.join(links[0].0))
+                        .err()
+                        .context("the links should form a loop")?;
+                    let error = placed.err().context("a loop of links should fail")?;
+                    let found = error.root_cause().downcast_ref::<io::Error>();
+                    assert_eq!(
+                        found.and_then(io::Error::raw_os_error),
+                        looped.raw_os_error(),
+                        "{case}: {error:#}"
+                    );
+                }
+            }
+        }
     }
     Ok(())
 }

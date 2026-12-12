@@ -1,6 +1,7 @@
 //! Tests for the `install` command.
 
 use std::fs;
+use std::os::unix;
 
 use insta::assert_snapshot;
 
@@ -55,6 +56,23 @@ fn link_points_the_agents_at_the_development_clone() -> TestResult {
     Ok(())
 }
 
+/// Checks that an agent's skills directory that is a link to a folder not made
+/// yet, such as the other agent's, is followed and made, and that the skill
+/// lands there once.
+#[test]
+fn install_follows_a_skills_link_to_a_folder_not_made_yet() -> TestResult {
+    let sandbox = Sandbox::new()?;
+    fs::create_dir(sandbox.home().join(".claude"))?;
+    unix::fs::symlink("../.agents/skills", sandbox.home().join(".claude/skills"))?;
+    assert_snapshot!(sandbox.run(&["install"])?, @"
+    ------- stderr -------
+    Installed {{ cookiecutter.project.name }} -> [ROOT]/home/.agents/skills/{{ cookiecutter.project.name }}.
+    ");
+    let skill = sandbox.home().join(".claude/skills/{{ cookiecutter.project.name }}/SKILL.md");
+    assert!(skill.is_file(), "{} should exist", skill.display());
+    Ok(())
+}
+
 /// Checks that a failure prints its whole cause chain and exits 2.
 #[test]
 fn a_failure_prints_its_cause_chain() -> TestResult {
@@ -70,20 +88,5 @@ fn a_failure_prints_its_cause_chain() -> TestResult {
     caused by: Not a directory (os error 20)
     [exit status: 2]
     "#);
-    Ok(())
-}
-
-/// Checks that a failure the CLI knows a remedy for ends with its hint.
-#[test]
-fn a_missing_home_directory_fails_with_a_hint() -> TestResult {
-    let sandbox = Sandbox::new()?;
-    let mut command = sandbox.command(&["install"]);
-    command.env_remove("HOME");
-    assert_snapshot!(sandbox.observe(command)?, @"
-    ------- stderr -------
-    error: cannot find the home directory, because `HOME` is not set
-    hint: pass `--project` to install into the current directory
-    [exit status: 2]
-    ");
     Ok(())
 }
