@@ -175,8 +175,9 @@ fn prepare_targets(root: &Path) -> Result<Vec<PathBuf>, PathError> {
 ///
 /// A part that is not there is kept as it is, with the parts after it, so a
 /// link to a folder not made yet resolves to that folder. After [`MAX_LINKS`]
-/// links the rest of the path is kept as it is, so a loop of links fails where
-/// the path is used.
+/// links, a further link is kept as it is where the system can follow it, and
+/// the system's error for it, such as that of a loop of links, is returned
+/// where it cannot.
 fn resolve(path: &Path) -> Result<PathBuf, PathError> {
     let mut rest = path::absolute(path).with_path(path)?;
     let mut links = 0;
@@ -192,7 +193,11 @@ fn resolve(path: &Path) -> Result<PathBuf, PathError> {
             resolved.push(part);
             let target = match fs::read_link(&resolved) {
                 Ok(target) if links < MAX_LINKS => target,
-                _ => continue,
+                Ok(_) => {
+                    fs::metadata(&resolved).with_path(&resolved)?;
+                    continue;
+                }
+                Err(_) => continue,
             };
             links += 1;
             resolved.pop();
