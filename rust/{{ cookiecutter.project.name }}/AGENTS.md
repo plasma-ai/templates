@@ -69,8 +69,11 @@ pre-commit hooks run `cargo fmt` and `cargo clippy` on it.
 The wheels and the sdist carry the license texts of the code the binary links,
 as the files of `license-files` in `pyproject.toml`. A `license` expression, if
 the project sets one, names the project's own license alone, and a license file
-of its own joins `license-files`. The `build` job fails an sdist, and the
-`wheels` job a wheel, that lacks a file of the list.
+of its own joins `license-files`: listing files turns off maturin's own search
+for them, so the `build` job fails where a tracked file at the root whose name
+starts with `LICENSE`, `LICENCE`, `COPYING` or `NOTICE` is not listed. The
+`build` job fails an sdist, and the `wheels` job a wheel, that lacks a file of
+the list.
 
 - **`THIRD-PARTY-NOTICES.txt`** holds the license text of every crate the binary
   links, for each target a wheel or the sdist builds, as `cargo-about` writes it
