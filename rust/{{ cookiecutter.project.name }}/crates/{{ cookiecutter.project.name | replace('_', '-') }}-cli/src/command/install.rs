@@ -43,7 +43,7 @@ pub(crate) fn run(
             .ok_or(CommandError::NoHomeDirectory)?
     };
     let (skills, verb) = if args.link {
-        (skill::link(Path::new(skill::SOURCE_DIR), root)?, "Linked")
+        (skill::link(Path::new(skill::CHECKOUT_DIR), root)?, "Linked")
     } else {
         (skill::install(root)?, "Installed")
     };

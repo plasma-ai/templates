@@ -18,11 +18,23 @@ use crate::path_error::PathError;
 /// The skills folder of the repository, embedded at build time.
 static SKILLS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../{{ cookiecutter.project.name }}/skills");
 
-/// The skills folder of the clone this crate was built in.
+/// The root of the clone this crate was built in.
 ///
-/// The folder exists only on the machine that built the crate, and only while
-/// the clone does. It is the source [`link`] is given in a development build.
+/// The tree exists only on the machine that built the crate, and only while
+/// it does. It is the checkout [`link`] is given in a development build, and
+/// [`link`] refuses a tree that is no checkout, such as the one an installer
+/// unpacks a source archive into and may delete later.
+pub const CHECKOUT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+
+/// The skills folder of the clone this crate was built in, which the bundled
+/// skills are embedded from.
 pub const SOURCE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../{{ cookiecutter.project.name }}/skills");
+
+/// The skills folder of a checkout, relative to its root.
+const CHECKOUT_SKILLS: &str = "{{ cookiecutter.project.name }}/skills";
+
+/// The git folder or file that marks a checkout, relative to its root.
+const CHECKOUT_GIT: &str = ".git";
 
 /// The skills directory of each agent, relative to the installation root.
 const AGENT_DIRS: [&str; 2] = [".claude/skills", ".agents/skills"];
@@ -59,7 +71,8 @@ pub enum InstallSkillsError {
 /// The failure of [`link`].
 #[derive(Debug, thiserror::Error)]
 pub enum LinkSkillsError {
-    /// The source folder could not be read, as when no clone holds it.
+    /// The skills of the development clone could not be read, as when no clone
+    /// holds them, or the tree that holds them is no git checkout.
     #[error("cannot read the skills of the development clone")]
     ReadSource(#[source] PathError),
     /// An agent's skills directory could not be created or resolved.
@@ -105,21 +118,21 @@ pub fn install(root: &Path) -> Result<Vec<InstalledSkill>, InstallSkillsError> {
     Ok(installed)
 }
 
-/// Links every skill folder under `source` for Claude Code and Codex under
-/// `root`.
+/// Links every skill folder of the git checkout `checkout` for Claude Code and
+/// Codex under `root`.
 ///
-/// Each link replaces whatever its place held before, so an edit to a skill
-/// under `source` applies with no further install. Agent directories that
+/// Each link replaces whatever its place held before, so an edit to a skill in
+/// the checkout applies with no further install. Agent directories that
 /// resolve to one place are linked once.
 ///
 /// # Errors
 ///
-/// Returns [`LinkSkillsError::ReadSource`] when `source` cannot be read,
-/// [`LinkSkillsError::PrepareDirectory`] when a skills directory cannot be
-/// created or resolved, and [`LinkSkillsError::LinkSkill`] when a link cannot
-/// be created.
-pub fn link(source: &Path, root: &Path) -> Result<Vec<InstalledSkill>, LinkSkillsError> {
-    let skills = source_skills(source).map_err(LinkSkillsError::ReadSource)?;
+/// Returns [`LinkSkillsError::ReadSource`] when `checkout` holds no `.git` or
+/// its skills folder cannot be read, [`LinkSkillsError::PrepareDirectory`] when
+/// a skills directory cannot be created or resolved, and
+/// [`LinkSkillsError::LinkSkill`] when a link cannot be created.
+pub fn link(checkout: &Path, root: &Path) -> Result<Vec<InstalledSkill>, LinkSkillsError> {
+    let skills = checkout_skills(checkout).map_err(LinkSkillsError::ReadSource)?;
     let targets = prepare_targets(root).map_err(LinkSkillsError::PrepareDirectory)?;
     let mut linked = Vec::new();
     for target in &targets {
@@ -137,10 +150,15 @@ pub fn link(source: &Path, root: &Path) -> Result<Vec<InstalledSkill>, LinkSkill
     Ok(linked)
 }
 
-/// Returns the name and canonical path of each skill folder under `source`,
-/// in name order.
-fn source_skills(source: &Path) -> Result<Vec<(String, PathBuf)>, PathError> {
-    let source = fs::canonicalize(source).with_path(source)?;
+/// Returns the name and canonical path of each skill folder of the git
+/// checkout `checkout`, in name order.
+fn checkout_skills(checkout: &Path) -> Result<Vec<(String, PathBuf)>, PathError> {
+    // A source archive unpacked into an installer's cache holds the skills
+    // folder too, and a link into it breaks once the cache is cleaned.
+    let git = checkout.join(CHECKOUT_GIT);
+    fs::symlink_metadata(&git).with_path(&git)?;
+    let source = checkout.join(CHECKOUT_SKILLS);
+    let source = fs::canonicalize(&source).with_path(&source)?;
     let mut skills = Vec::new();
     for entry in fs::read_dir(&source).with_path(&source)? {
         let entry = entry.with_path(&source)?;

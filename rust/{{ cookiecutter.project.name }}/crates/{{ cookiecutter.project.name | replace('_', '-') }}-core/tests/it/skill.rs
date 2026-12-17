@@ -101,7 +101,7 @@ fn skills_are_placed_where_the_links_on_an_agent_directory_lead() -> TestResult 
             }
 
             let placed: TestResult<Vec<InstalledSkill>> = if linking {
-                skill::link(Path::new(skill::SOURCE_DIR), &root).map_err(Into::into)
+                skill::link(Path::new(skill::CHECKOUT_DIR), &root).map_err(Into::into)
             } else {
                 skill::install(&root).map_err(Into::into)
             };
@@ -146,7 +146,7 @@ fn link_points_both_agents_at_the_source_folder() -> TestResult {
     let source = Path::new(skill::SOURCE_DIR).canonicalize()?;
     let installed = skill::install(&root)?;
 
-    let linked = skill::link(&source, &root)?;
+    let linked = skill::link(Path::new(skill::CHECKOUT_DIR), &root)?;
     assert_eq!(linked, installed);
     for skill in &linked {
         assert_eq!(fs::read_link(&skill.path)?, source.join(&skill.name));
@@ -158,16 +158,43 @@ fn link_points_both_agents_at_the_source_folder() -> TestResult {
     Ok(())
 }
 
-/// Checks that a source folder that is not there is a typed failure, which is
-/// what a binary built on another machine meets.
+/// Checks that a link is made only into a git checkout: a tree that is not
+/// there, which a binary built on another machine meets, and a tree that holds
+/// the skills but no `.git`, as a source archive unpacked into an installer's
+/// cache does, are typed failures that write nothing.
 #[test]
-fn link_fails_when_the_source_folder_is_missing() -> TestResult {
-    let (_guard, root) = temp_root()?;
-    let result = skill::link(&root.join("no-clone"), &root);
-    assert!(
-        matches!(result, Err(LinkSkillsError::ReadSource(_))),
-        "{result:?}"
-    );
+fn link_takes_the_skills_of_a_checkout_alone() -> TestResult {
+    // Each case is whether the tree holds the skills, and whether it holds a
+    // `.git`.
+    for (skills, git) in [(false, false), (true, false), (true, true)] {
+        let (_guard, root) = temp_root()?;
+        let tree = root.join("tree");
+        let skill = tree.join("{{ cookiecutter.project.name }}/skills/demo");
+        if skills {
+            fs::create_dir_all(&skill)?;
+            fs::write(skill.join("SKILL.md"), "a skill\n")?;
+        }
+        if git {
+            fs::create_dir(tree.join(".git"))?;
+        }
+        let home = root.join("home");
+        fs::create_dir(&home)?;
+
+        let result = skill::link(&tree, &home);
+        if git {
+            let linked = result?;
+            assert_eq!(linked.len(), 2);
+            for placed in &linked {
+                assert_eq!(fs::read_link(&placed.path)?, skill);
+            }
+        } else {
+            assert!(
+                matches!(result, Err(LinkSkillsError::ReadSource(_))),
+                "skills: {skills}, {result:?}"
+            );
+            assert_eq!(fs::read_dir(&home)?.count(), 0, "skills: {skills}");
+        }
+    }
     Ok(())
 }
 
