@@ -25,8 +25,3 @@
 
 # Windows batch files
 *.bat    text eol=crlf
-
-# Vendored files
-# ==============
-# license texts, as their sources ship them
-licenses/** linguist-vendored
