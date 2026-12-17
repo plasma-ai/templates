@@ -205,7 +205,16 @@ fn prepare_targets(root: &Path) -> Result<Vec<PathBuf>, PathError> {
         // `create_dir_all` takes a link to a folder not made yet for a file in
         // its way, so the links are followed first.
         let path = resolve(&root.join(dir))?;
+        // The folders made here take the mode a package installs a folder
+        // with, whatever the umask; a folder already there keeps its own.
+        let made: Vec<&Path> = path
+            .ancestors()
+            .take_while(|folder| fs::symlink_metadata(folder).is_err())
+            .collect();
         fs::create_dir_all(&path).with_path(&path)?;
+        for folder in made {
+            fs::set_permissions(folder, Permissions::from_mode(DIR_MODE)).with_path(folder)?;
+        }
         let target = fs::canonicalize(&path).with_path(&path)?;
         if !targets.contains(&target) {
             targets.push(target);

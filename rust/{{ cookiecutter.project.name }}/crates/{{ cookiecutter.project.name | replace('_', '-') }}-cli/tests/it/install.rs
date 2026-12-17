@@ -28,15 +28,25 @@ fn install_writes_the_skill_for_both_agents() -> TestResult {
     Ok(())
 }
 
-/// Checks that the skill's files and folders take the modes a package installs
-/// them with whatever the umask, so another user can read a project's copy.
+/// Checks that the skill's files and folders, and the folders `install` makes
+/// on the way to them, take the modes a package installs them with whatever
+/// the umask, so another user can read a project's copy, and that a folder
+/// already there keeps its own.
 #[test]
 fn install_writes_fixed_modes_under_any_umask() -> TestResult {
     let sandbox = Sandbox::new()?;
+    let agents = sandbox.home().join(".agents");
+    fs::create_dir(&agents)?;
+    fs::set_permissions(&agents, Permissions::from_mode(0o700))?;
     let output = sandbox.observe(sandbox.shell("umask 077; exec \"$0\" install"))?;
     assert!(output.status.success(), "{output}");
-    let skill = sandbox.home().join(".claude/skills/{{ cookiecutter.project.name }}");
+    let claude = sandbox.home().join(".claude");
+    let skill = claude.join("skills/{{ cookiecutter.project.name }}");
     for (path, mode) in [
+        (claude.clone(), 0o755),
+        (claude.join("skills"), 0o755),
+        (agents.clone(), 0o700),
+        (agents.join("skills"), 0o755),
         (skill.clone(), 0o755),
         (skill.join("SKILL.md"), 0o644),
         (skill.join("agents"), 0o755),
