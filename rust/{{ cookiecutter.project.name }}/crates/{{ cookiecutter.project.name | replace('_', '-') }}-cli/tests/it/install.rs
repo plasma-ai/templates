@@ -3,6 +3,7 @@
 use std::fs;
 use std::fs::Permissions;
 use std::os::unix;
+use std::os::unix::fs::MetadataExt as _;
 use std::os::unix::fs::PermissionsExt as _;
 
 use insta::assert_snapshot;
@@ -118,6 +119,11 @@ fn a_failure_prints_its_cause_chain() -> TestResult {
 #[test]
 fn a_failure_after_a_copy_names_the_copy() -> TestResult {
     let sandbox = Sandbox::new()?;
+    // Root writes into a read-only folder, so the failure cannot be made.
+    if fs::metadata(sandbox.home())?.uid() == 0 {
+        eprintln!("skipped: the test runs as root");
+        return Ok(());
+    }
     let agents = sandbox.home().join(".agents/skills");
     fs::create_dir_all(&agents)?;
     fs::set_permissions(&agents, Permissions::from_mode(0o555))?;
