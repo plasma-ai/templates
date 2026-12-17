@@ -213,6 +213,13 @@ if [[ -f about.toml ]]; then
         --config about.toml --output-file THIRD-PARTY-NOTICES.txt about.hbs
 fi
 
+# copy the standard library's notice from the pinned toolchain -- it changes
+# with each release, so a template cannot ship it
+if [[ -f rust-toolchain.toml ]]; then
+    mkdir -p licenses/rust
+    cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" licenses/rust/
+fi
+
 # initialize git on the context's default branch
 # -q: suppress git's init/commit chatter; the initialized summary below
 # is the user-facing line

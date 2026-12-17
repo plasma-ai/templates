@@ -14,7 +14,8 @@ binary wheel.
 
 Rendering the template runs `cargo fmt`, so `cruft create`, `cruft update` and
 `cruft diff` all need cargo and the toolchain the context pins. `init.sh` writes
-the project's `Cargo.lock` and, with cargo-about, its `THIRD-PARTY-NOTICES.txt`.
+the project's `Cargo.lock` and, with cargo-about, its `THIRD-PARTY-NOTICES.txt`,
+and copies the standard library's notice from the pinned toolchain.
 
 ## What You Get
 

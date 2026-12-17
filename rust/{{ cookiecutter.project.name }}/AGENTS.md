@@ -61,6 +61,13 @@ cargo shear --locked
 cargo fetch --locked
 cargo about generate --frozen --fail --manifest-path crates/{{ cookiecutter.project.name | replace('_', '-') }}-cli/Cargo.toml \
     --config about.toml --output-file THIRD-PARTY-NOTICES.txt about.hbs
+
+# copy the toolchain's notices again after a change of the pinned toolchain
+rustup component add rust-src
+SYSROOT=$(rustc --print sysroot)
+cp "$SYSROOT/share/doc/rust/COPYRIGHT-library.html" licenses/rust/
+cp "$SYSROOT/lib/rustlib/src/rust/library/compiler-builtins/LICENSE.txt" licenses/compiler-builtins/
+cp "$SYSROOT/lib/rustlib/src/rust/library/compiler-builtins/libm/LICENSE.txt" licenses/compiler-builtins/libm/
 ```
 
 The Cargo workspace under `crates/` is tested with `cargo-nextest`, and the
@@ -85,18 +92,25 @@ the list.
   `include_dir`. A crate with a license outside `accepted` fails the generation,
   as it fails `cargo deny`, and is added to both lists together.
 - **`licenses/`** holds the notices of the toolchain code the binary links
-  statically. Every binary links routines of compiler-builtins:
-  `licenses/compiler-builtins/` holds the `LICENSE.txt` and `libm/LICENSE.txt`
-  of `library/compiler-builtins/` in the toolchain's `rust-src` component, as
-  `lib/rustlib/src/rust/` under `rustc --print sysroot` holds them. A musl
-  binary also links musl libc: `licenses/musl/COPYRIGHT` is the `COPYRIGHT` of
-  each musl release `licenses/musl/RELEASES` lists, one per line. Each
-  musllinux wheel job reads the release the toolchain links from
-  `lib/rustlib/<target>/lib/self-contained/libc.a` under the sysroot, and fails
-  where `RELEASES` does not list it. Each file is kept byte for byte. A change
-  of the pinned toolchain compares them with the new toolchain's, and replaces
-  any that differs in the same commit; a new musl release whose `COPYRIGHT` is
-  the same joins `RELEASES`.
+  statically, each byte for byte as the pinned toolchain has it. A change of the
+  pinned toolchain copies them again in the same commit, with the commands
+  above; the `build` job fails where the standard library's or
+  compiler-builtins' notice differs from the toolchain's.
+  - `licenses/rust/COPYRIGHT-library.html` is the notice of the standard
+    library, which every binary links: `share/doc/rust/COPYRIGHT-library.html`
+    under `rustc --print sysroot`. It changes with each release, so `init.sh`
+    copies it from the toolchain rather than the template shipping it.
+  - `licenses/compiler-builtins/` holds the `LICENSE.txt` and `libm/LICENSE.txt`
+    of `library/compiler-builtins/` in the toolchain's `rust-src` component,
+    under `lib/rustlib/src/rust/`: every binary links routines of
+    compiler-builtins.
+  - `licenses/musl/COPYRIGHT` is the `COPYRIGHT` of each musl release
+    `licenses/musl/RELEASES` lists, one per line, for a musl binary, which links
+    musl libc. Each musllinux wheel job reads the release the toolchain links
+    from `lib/rustlib/<target>/lib/self-contained/libc.a` under the sysroot, and
+    fails where `RELEASES` does not list it. A release whose `COPYRIGHT` is the
+    same joins the list; one whose `COPYRIGHT` differs replaces the file and the
+    list.
 
 The hooks leave `THIRD-PARTY-NOTICES.txt` and `licenses/` as written: the
 top-level `exclude` of `.pre-commit-config.yaml` skips them.

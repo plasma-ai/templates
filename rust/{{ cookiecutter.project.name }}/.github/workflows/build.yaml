@@ -46,6 +46,19 @@ jobs:
             echo "::error::THIRD-PARTY-NOTICES.txt is stale: regenerate it with cargo about (AGENTS.md)"
             exit 1
           fi
+      - name: Check the toolchain's notices match the pinned toolchain
+        run: |
+          rustup component add rust-src
+          sysroot=$(rustc --print sysroot)
+          builtins="$sysroot/lib/rustlib/src/rust/library/compiler-builtins"
+          stale=""
+          cmp -s licenses/rust/COPYRIGHT-library.html "$sysroot/share/doc/rust/COPYRIGHT-library.html" || stale="$stale licenses/rust/COPYRIGHT-library.html"
+          cmp -s licenses/compiler-builtins/LICENSE.txt "$builtins/LICENSE.txt" || stale="$stale licenses/compiler-builtins/LICENSE.txt"
+          cmp -s licenses/compiler-builtins/libm/LICENSE.txt "$builtins/libm/LICENSE.txt" || stale="$stale licenses/compiler-builtins/libm/LICENSE.txt"
+          if [[ -n "$stale" ]]; then
+            echo "::error::these differ from the pinned toolchain's, so copy them from it (AGENTS.md):$stale"
+            exit 1
+          fi
       - name: Build sdist
         uses: PyO3/maturin-action@v1
         with:
@@ -192,12 +205,13 @@ jobs:
           import pathlib, tomllib, zipfile
 
           files = tomllib.load(open('pyproject.toml', 'rb'))['project']['license-files']
-          # every binary links routines of compiler-builtins statically, and a musl binary links musl libc too
+          # every binary links the standard library and routines of compiler-builtins statically, and a musl binary links musl libc too
           required = (
               'THIRD-PARTY-NOTICES.txt',
               'licenses/compiler-builtins/LICENSE.txt',
               'licenses/compiler-builtins/libm/LICENSE.txt',
               'licenses/musl/COPYRIGHT',
+              'licenses/rust/COPYRIGHT-library.html',
           )
           for name in required:
               if name not in files:
