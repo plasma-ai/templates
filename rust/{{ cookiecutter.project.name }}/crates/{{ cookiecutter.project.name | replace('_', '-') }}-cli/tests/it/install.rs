@@ -28,32 +28,40 @@ fn install_writes_the_skill_for_both_agents() -> TestResult {
     Ok(())
 }
 
-/// Checks that the skill's files and folders, and the folders `install` makes
-/// on the way to them, take the modes a package installs them with whatever
-/// the umask, so another user can read a project's copy, and that a folder
-/// already there keeps its own.
+/// Checks that the skill's files and folders take the modes a package installs
+/// them with whatever the umask, and that the folders `install` makes on the
+/// way to them do too in a project, which other users read, but keep the
+/// umask's mode in a home. A folder already there keeps its own.
 #[test]
 fn install_writes_fixed_modes_under_any_umask() -> TestResult {
     let sandbox = Sandbox::new()?;
-    let agents = sandbox.home().join(".agents");
-    fs::create_dir(&agents)?;
-    fs::set_permissions(&agents, Permissions::from_mode(0o700))?;
-    let output = sandbox.observe(sandbox.shell("umask 077; exec \"$0\" install"))?;
-    assert!(output.status.success(), "{output}");
-    let claude = sandbox.home().join(".claude");
-    let skill = claude.join("skills/{{ cookiecutter.project.name }}");
-    for (path, mode) in [
-        (claude.clone(), 0o755),
-        (claude.join("skills"), 0o755),
-        (agents.clone(), 0o700),
-        (agents.join("skills"), 0o755),
-        (skill.clone(), 0o755),
-        (skill.join("SKILL.md"), 0o644),
-        (skill.join("agents"), 0o755),
-        (skill.join("agents/openai.yaml"), 0o644),
+    // Each case is the command, the folder it installs under, and the mode of
+    // the folders it makes there under `umask 077`.
+    for (command, root, made) in [
+        ("install", sandbox.home(), 0o700),
+        ("install --project", sandbox.work(), 0o755),
     ] {
-        let found = fs::metadata(&path)?.permissions().mode() & 0o7777;
-        assert_eq!(found, mode, "{}", path.display());
+        let agents = root.join(".agents");
+        fs::create_dir(&agents)?;
+        fs::set_permissions(&agents, Permissions::from_mode(0o700))?;
+        let script = format!("umask 077; exec \"$0\" {command}");
+        let output = sandbox.observe(sandbox.shell(&script))?;
+        assert!(output.status.success(), "{command}: {output}");
+        let claude = root.join(".claude");
+        let skill = claude.join("skills/{{ cookiecutter.project.name }}");
+        for (path, mode) in [
+            (claude.clone(), made),
+            (claude.join("skills"), made),
+            (agents.clone(), 0o700),
+            (agents.join("skills"), made),
+            (skill.clone(), 0o755),
+            (skill.join("SKILL.md"), 0o644),
+            (skill.join("agents"), 0o755),
+            (skill.join("agents/openai.yaml"), 0o644),
+        ] {
+            let found = fs::metadata(&path)?.permissions().mode() & 0o7777;
+            assert_eq!(found, mode, "{command}: {}", path.display());
+        }
     }
     Ok(())
 }

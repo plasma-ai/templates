@@ -5,6 +5,7 @@ use std::path::Path;
 use clap::Args;
 use {{ cookiecutter.project.name }}_core::skill;
 use {{ cookiecutter.project.name }}_core::skill::InstalledSkill;
+use {{ cookiecutter.project.name }}_core::skill::Root;
 
 use crate::command::CommandError;
 use crate::command::CommandOutcome;
@@ -38,12 +39,10 @@ pub(crate) fn run(
     config: &Config,
 ) -> Result<CommandOutcome, CommandError> {
     let root = if args.project {
-        Path::new(".")
+        Root::Project(Path::new("."))
     } else {
-        config
-            .home
-            .as_deref()
-            .ok_or(CommandError::NoHomeDirectory)?
+        let home = config.home.as_deref();
+        Root::Home(home.ok_or(CommandError::NoHomeDirectory)?)
     };
     let mut placed = |verb: &str, skill: InstalledSkill| -> Result<(), CommandError> {
         let path = skill.path.display();

@@ -12,6 +12,7 @@ use {{ cookiecutter.project.name }}_core::skill;
 use {{ cookiecutter.project.name }}_core::skill::InstallSkillsError;
 use {{ cookiecutter.project.name }}_core::skill::InstalledSkill;
 use {{ cookiecutter.project.name }}_core::skill::LinkSkillsError;
+use {{ cookiecutter.project.name }}_core::skill::Root;
 use tempfile::TempDir;
 
 use crate::support::TestResult;
@@ -199,21 +200,22 @@ fn link_takes_the_skills_of_a_checkout_alone() -> TestResult {
     Ok(())
 }
 
-/// Installs the bundled skills under `root`, and returns each as placed.
+/// Installs the bundled skills under `root`, as under a home, and returns each
+/// as placed.
 fn install(root: &Path) -> Result<Vec<InstalledSkill>, InstallSkillsError> {
     let mut placed = Vec::new();
-    skill::install(root, |skill| -> Result<(), InstallSkillsError> {
+    skill::install(Root::Home(root), |skill| -> Result<(), InstallSkillsError> {
         placed.push(skill);
         Ok(())
     })?;
     Ok(placed)
 }
 
-/// Links the skills of the checkout `checkout` under `root`, and returns each
-/// link as placed.
+/// Links the skills of the checkout `checkout` under `root`, as under a home,
+/// and returns each link as placed.
 fn link(checkout: &Path, root: &Path) -> Result<Vec<InstalledSkill>, LinkSkillsError> {
     let mut placed = Vec::new();
-    skill::link(checkout, root, |skill| -> Result<(), LinkSkillsError> {
+    skill::link(checkout, Root::Home(root), |skill| -> Result<(), LinkSkillsError> {
         placed.push(skill);
         Ok(())
     })?;

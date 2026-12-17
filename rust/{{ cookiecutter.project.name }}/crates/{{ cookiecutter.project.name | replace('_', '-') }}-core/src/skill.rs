@@ -62,6 +62,27 @@ pub struct InstalledSkill {
     pub path: PathBuf,
 }
 
+/// The folder the skills are placed under, which decides the mode of the
+/// folders made on the way to each agent's skills directory.
+#[derive(Debug, Clone, Copy)]
+pub enum Root<'a> {
+    /// A user's home directory, whose folders made here keep the mode the
+    /// user's umask gives them, as the rest of the home does.
+    Home(&'a Path),
+    /// A project, whose copy every user of the checkout reads, so the folders
+    /// made here take the mode a package installs a folder with.
+    Project(&'a Path),
+}
+
+impl<'a> Root<'a> {
+    /// Returns the folder itself.
+    fn path(self) -> &'a Path {
+        match self {
+            Self::Home(path) | Self::Project(path) => path,
+        }
+    }
+}
+
 /// The failure of [`install`].
 #[derive(Debug, thiserror::Error)]
 pub enum InstallSkillsError {
@@ -105,7 +126,8 @@ pub enum LinkSkillsError {
 /// Each skill replaces whatever its directory held before. An agent's skills
 /// directory is made where the links on its path lead, so a link to a folder
 /// not made yet makes that folder, and agent directories that resolve to one
-/// place are written once. A failure of `placed` stops the install there.
+/// place are written once. The folders made on the way to a skills directory
+/// take their mode from `root`. A failure of `placed` stops the install there.
 ///
 /// # Errors
 ///
@@ -113,7 +135,7 @@ pub enum LinkSkillsError {
 /// cannot be created or resolved, [`InstallSkillsError::WriteSkill`] when a
 /// skill cannot be written, and the error of `placed`.
 pub fn install<E>(
-    root: &Path,
+    root: Root<'_>,
     mut placed: impl FnMut(InstalledSkill) -> Result<(), E>,
 ) -> Result<(), E>
 where
@@ -141,7 +163,8 @@ where
 ///
 /// Each link replaces whatever its place held before, so an edit to a skill in
 /// the checkout applies with no further install. Agent directories that
-/// resolve to one place are linked once.
+/// resolve to one place are linked once, and the folders made on the way to
+/// them take their mode from `root`.
 ///
 /// # Errors
 ///
@@ -152,7 +175,7 @@ where
 /// of `placed`.
 pub fn link<E>(
     checkout: &Path,
-    root: &Path,
+    root: Root<'_>,
     mut placed: impl FnMut(InstalledSkill) -> Result<(), E>,
 ) -> Result<(), E>
 where
@@ -201,18 +224,20 @@ fn checkout_skills(checkout: &Path) -> Result<Vec<(String, PathBuf)>, PathError>
 
 /// Creates the skills directory of each agent under `root`, where the links on
 /// its path lead, and returns their canonical paths, each once.
-fn prepare_targets(root: &Path) -> Result<Vec<PathBuf>, PathError> {
+fn prepare_targets(root: Root<'_>) -> Result<Vec<PathBuf>, PathError> {
     let mut targets = Vec::new();
     for dir in AGENT_DIRS {
         // `create_dir_all` takes a link to a folder not made yet for a file in
         // its way, so the links are followed first.
-        let path = resolve(&root.join(dir))?;
-        // The folders made here take the mode a package installs a folder
-        // with, whatever the umask; a folder already there keeps its own.
-        let made: Vec<&Path> = path
-            .ancestors()
-            .take_while(|folder| fs::symlink_metadata(folder).is_err())
-            .collect();
+        let path = resolve(&root.path().join(dir))?;
+        // A folder already there keeps its own mode.
+        let made: Vec<&Path> = match root {
+            Root::Home(_) => Vec::new(),
+            Root::Project(_) => path
+                .ancestors()
+                .take_while(|folder| fs::symlink_metadata(folder).is_err())
+                .collect(),
+        };
         fs::create_dir_all(&path).with_path(&path)?;
         for folder in made {
             fs::set_permissions(folder, Permissions::from_mode(DIR_MODE)).with_path(folder)?;
