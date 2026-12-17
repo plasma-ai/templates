@@ -215,10 +215,13 @@ fn link_takes_the_skills_of_a_checkout_alone() -> TestResult {
 /// as placed.
 fn install(root: &Path) -> Result<Vec<InstalledSkill>, InstallSkillsError> {
     let mut placed = Vec::new();
-    skill::install(Root::Home(root), |skill| -> Result<(), InstallSkillsError> {
-        placed.push(skill);
-        Ok(())
-    })?;
+    skill::install(
+        Root::Home(root),
+        |skill| -> Result<(), InstallSkillsError> {
+            placed.push(skill);
+            Ok(())
+        },
+    )?;
     Ok(placed)
 }
 
@@ -226,10 +229,14 @@ fn install(root: &Path) -> Result<Vec<InstalledSkill>, InstallSkillsError> {
 /// and returns each link as placed.
 fn link(checkout: &Path, root: &Path) -> Result<Vec<InstalledSkill>, LinkSkillsError> {
     let mut placed = Vec::new();
-    skill::link(checkout, Root::Home(root), |skill| -> Result<(), LinkSkillsError> {
-        placed.push(skill);
-        Ok(())
-    })?;
+    skill::link(
+        checkout,
+        Root::Home(root),
+        |skill| -> Result<(), LinkSkillsError> {
+            placed.push(skill);
+            Ok(())
+        },
+    )?;
     Ok(placed)
 }
 
