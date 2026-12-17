@@ -24,7 +24,8 @@ pub(crate) struct InstallArgs {
     /// Link the skill of the development clone instead of copying it
     ///
     /// Edits to the skill then apply without reinstalling. Only a binary built
-    /// in a development clone can link.
+    /// in a git checkout can link; build it in a development clone, since a git
+    /// install builds in a checkout its installer may delete.
     #[arg(long)]
     link: bool,
 }

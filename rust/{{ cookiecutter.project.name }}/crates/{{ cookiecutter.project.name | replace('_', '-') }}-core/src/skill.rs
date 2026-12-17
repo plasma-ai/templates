@@ -25,7 +25,9 @@ static SKILLS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../{{ cookiecutter
 /// The tree exists only on the machine that built the crate, and only while
 /// it does. It is the checkout [`link`] is given in a development build, and
 /// [`link`] refuses a tree that is no checkout, such as the one an installer
-/// unpacks a source archive into and may delete later.
+/// unpacks a source archive into and may delete later. A git install builds in
+/// a checkout of its own in the installer's cache, which [`link`] cannot tell
+/// from a development clone.
 pub const CHECKOUT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
 
 /// The skills folder of the clone this crate was built in, which the bundled
