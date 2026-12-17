@@ -97,8 +97,8 @@ pub enum LinkSkillsError {
 }
 
 /// Installs every bundled skill for Claude Code and Codex under `root`, and
-/// hands each skill to `placed` as soon as it is written: one skill after
-/// another, into each agent's directory in turn.
+/// hands each skill to `placed` as soon as it is written: every skill into one
+/// agent's directory, then the next.
 ///
 /// Each skill replaces whatever its directory held before. An agent's skills
 /// directory is made where the links on its path lead, so a link to a folder
@@ -120,17 +120,14 @@ where
     let targets = prepare_targets(root).map_err(InstallSkillsError::PrepareDirectory)?;
     let mut skills: Vec<&Dir<'_>> = SKILLS.dirs().collect();
     skills.sort_by_key(|skill| skill.path());
-    for skill in &skills {
-        let name = skill.path().display().to_string();
-        for target in &targets {
+    for target in &targets {
+        for skill in &skills {
+            let name = skill.path().display().to_string();
             let path = target.join(skill.path());
             if let Err(source) = remove(&path).and_then(|()| write_tree(skill, target)) {
                 return Err(InstallSkillsError::WriteSkill { name, source }.into());
             }
-            placed(InstalledSkill {
-                name: name.clone(),
-                path,
-            })?;
+            placed(InstalledSkill { name, path })?;
         }
     }
     Ok(())
@@ -161,8 +158,8 @@ where
 {
     let skills = checkout_skills(checkout).map_err(LinkSkillsError::ReadSource)?;
     let targets = prepare_targets(root).map_err(LinkSkillsError::PrepareDirectory)?;
-    for (name, skill) in &skills {
-        for target in &targets {
+    for target in &targets {
+        for (name, skill) in &skills {
             let path = target.join(name);
             let made =
                 remove(&path).and_then(|()| unix::fs::symlink(skill, &path).with_path(&path));

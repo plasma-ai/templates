@@ -111,8 +111,8 @@ fn skills_are_placed_where_the_links_on_an_agent_directory_lead() -> TestResult 
                 Some(places) => {
                     let paths: Vec<PathBuf> = placed?.into_iter().map(|skill| skill.path).collect();
                     let mut expected = Vec::new();
-                    for name in &names {
-                        for place in places {
+                    for place in places {
+                        for name in &names {
                             expected.push(root.join(place).join(name));
                         }
                     }
