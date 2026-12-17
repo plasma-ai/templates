@@ -163,18 +163,22 @@ fn link_points_both_agents_at_the_source_folder() -> TestResult {
 /// Checks that a link is made only into a git checkout: a tree that is not
 /// there, which a binary built on another machine meets, and a tree that holds
 /// the skills but no `.git`, as a source archive unpacked into an installer's
-/// cache does, are typed failures that write nothing.
+/// cache does, are typed failures that write nothing. From a checkout, every
+/// skill is linked into one agent's folder, then the next.
 #[test]
 fn link_takes_the_skills_of_a_checkout_alone() -> TestResult {
+    let names = ["alpha", "beta"];
     // Each case is whether the tree holds the skills, and whether it holds a
     // `.git`.
     for (skills, git) in [(false, false), (true, false), (true, true)] {
         let (_guard, root) = temp_root()?;
         let tree = root.join("tree");
-        let skill = tree.join("{{ cookiecutter.project.name }}/skills/demo");
+        let source = tree.join("{{ cookiecutter.project.name }}/skills");
         if skills {
-            fs::create_dir_all(&skill)?;
-            fs::write(skill.join("SKILL.md"), "a skill\n")?;
+            for name in names {
+                fs::create_dir_all(source.join(name))?;
+                fs::write(source.join(name).join("SKILL.md"), "a skill\n")?;
+            }
         }
         if git {
             fs::create_dir(tree.join(".git"))?;
@@ -184,11 +188,18 @@ fn link_takes_the_skills_of_a_checkout_alone() -> TestResult {
 
         let result = link(&tree, &home);
         if git {
-            let linked = result?;
-            assert_eq!(linked.len(), 2);
-            for placed in &linked {
-                assert_eq!(fs::read_link(&placed.path)?, skill);
+            let mut expected = Vec::new();
+            for agent in [".claude/skills", ".agents/skills"] {
+                for name in names {
+                    expected.push((home.join(agent).join(name), source.join(name)));
+                }
             }
+            let mut found = Vec::new();
+            for placed in result? {
+                let target = fs::read_link(&placed.path)?;
+                found.push((placed.path, target));
+            }
+            assert_eq!(found, expected);
         } else {
             assert!(
                 matches!(result, Err(LinkSkillsError::ReadSource(_))),
