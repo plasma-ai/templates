@@ -75,7 +75,7 @@ jobs:
         run: cargo deny --locked check advisories
   issue:
     name: issue
-    if: failure() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: failure() && github.event_name == 'schedule'
     needs:
       - advisories
     runs-on: ubuntu-latest
