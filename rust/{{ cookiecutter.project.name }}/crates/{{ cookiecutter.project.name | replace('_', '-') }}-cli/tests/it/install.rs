@@ -1,7 +1,10 @@
 //! Tests for the `install` command.
 
 use std::fs;
+use std::fs::Permissions;
 use std::os::unix;
+use std::os::unix::fs::MetadataExt as _;
+use std::os::unix::fs::PermissionsExt as _;
 
 use insta::assert_snapshot;
 
@@ -21,6 +24,44 @@ fn install_writes_the_skill_for_both_agents() -> TestResult {
     for agent in [".claude", ".agents"] {
         let skill = sandbox.home().join(agent).join("skills/{{ cookiecutter.project.name }}/SKILL.md");
         assert!(skill.is_file(), "{} should exist", skill.display());
+    }
+    Ok(())
+}
+
+/// Checks that the skill's files and folders take the modes a package installs
+/// them with whatever the umask, and that the folders `install` makes on the
+/// way to them do too in a project, which other users read, but keep the
+/// umask's mode in a home. A folder already there keeps its own.
+#[test]
+fn install_writes_fixed_modes_under_any_umask() -> TestResult {
+    let sandbox = Sandbox::new()?;
+    // Each case is the command, the folder it installs under, and the mode of
+    // the folders it makes there under `umask 077`.
+    for (command, root, made) in [
+        ("install", sandbox.home(), 0o700),
+        ("install --project", sandbox.work(), 0o755),
+    ] {
+        let agents = root.join(".agents");
+        fs::create_dir(&agents)?;
+        fs::set_permissions(&agents, Permissions::from_mode(0o700))?;
+        let script = format!("umask 077; exec \"$0\" {command}");
+        let output = sandbox.observe(sandbox.shell(&script))?;
+        assert!(output.status.success(), "{command}: {output}");
+        let claude = root.join(".claude");
+        let skill = claude.join("skills/{{ cookiecutter.project.name }}");
+        for (path, mode) in [
+            (claude.clone(), made),
+            (claude.join("skills"), made),
+            (agents.clone(), 0o700),
+            (agents.join("skills"), made),
+            (skill.clone(), 0o755),
+            (skill.join("SKILL.md"), 0o644),
+            (skill.join("agents"), 0o755),
+            (skill.join("agents/openai.yaml"), 0o644),
+        ] {
+            let found = fs::metadata(&path)?.permissions().mode() & 0o7777;
+            assert_eq!(found, mode, "{command}: {}", path.display());
+        }
     }
     Ok(())
 }
@@ -88,5 +129,33 @@ fn a_failure_prints_its_cause_chain() -> TestResult {
     caused by: Not a directory (os error 20)
     [exit status: 2]
     "#);
+    Ok(())
+}
+
+/// Checks that each skill is named as it lands, so a failure in the second
+/// agent's directory still names the copy already written in the first.
+#[test]
+fn a_failure_after_a_copy_names_the_copy() -> TestResult {
+    let sandbox = Sandbox::new()?;
+    // Root writes into a read-only folder, so the failure cannot be made.
+    if fs::metadata(sandbox.home())?.uid() == 0 {
+        eprintln!("skipped: the test runs as root");
+        return Ok(());
+    }
+    let agents = sandbox.home().join(".agents/skills");
+    fs::create_dir_all(&agents)?;
+    fs::set_permissions(&agents, Permissions::from_mode(0o555))?;
+    let output = sandbox.run(&["install"]);
+    fs::set_permissions(&agents, Permissions::from_mode(0o755))?;
+    assert_snapshot!(output?, @r#"
+    ------- stderr -------
+    Installed {{ cookiecutter.project.name }} -> [ROOT]/home/.claude/skills/{{ cookiecutter.project.name }}.
+    error: cannot write skill "{{ cookiecutter.project.name }}"
+    caused by: cannot access "[ROOT]/home/.agents/skills/{{ cookiecutter.project.name }}"
+    caused by: Permission denied (os error 13)
+    [exit status: 2]
+    "#);
+    let skill = sandbox.home().join(".claude/skills/{{ cookiecutter.project.name }}/SKILL.md");
+    assert!(skill.is_file(), "{} should exist", skill.display());
     Ok(())
 }

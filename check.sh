@@ -10,6 +10,7 @@ PYTHON="python/{{ cookiecutter.project.name }}"
 RUST="rust/{{ cookiecutter.project.name }}"
 # files both templates render that differ on purpose
 DIFFERS=(
+    .gitattributes
     .github/workflows/build.yaml
     .github/workflows/docs.yaml
     .github/workflows/lint.yaml

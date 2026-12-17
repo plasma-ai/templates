@@ -1,8 +1,10 @@
 //! The agent skills bundled with the binary, and their installation.
 
 use std::fs;
+use std::fs::Permissions;
 use std::io;
 use std::os::unix;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path;
 use std::path::Component;
 use std::path::Path;
@@ -18,11 +20,31 @@ use crate::path_error::PathError;
 /// The skills folder of the repository, embedded at build time.
 static SKILLS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../{{ cookiecutter.project.name }}/skills");
 
-/// The skills folder of the clone this crate was built in.
+/// The root of the clone this crate was built in.
 ///
-/// The folder exists only on the machine that built the crate, and only while
-/// the clone does. It is the source [`link`] is given in a development build.
+/// The tree exists only on the machine that built the crate, and only while
+/// it does. It is the checkout [`link`] is given in a development build, and
+/// [`link`] refuses a tree that is no checkout, such as the one an installer
+/// unpacks a source archive into and may delete later. A git install builds in
+/// a checkout of its own in the installer's cache, which [`link`] cannot tell
+/// from a development clone.
+pub const CHECKOUT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+
+/// The skills folder of the clone this crate was built in, which the bundled
+/// skills are embedded from.
 pub const SOURCE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../{{ cookiecutter.project.name }}/skills");
+
+/// The skills folder of a checkout, relative to its root.
+const CHECKOUT_SKILLS: &str = "{{ cookiecutter.project.name }}/skills";
+
+/// The git folder or file that marks a checkout, relative to its root.
+const CHECKOUT_GIT: &str = ".git";
+
+/// The mode of a file of a skill, as a package installs it.
+const FILE_MODE: u32 = 0o644;
+
+/// The mode of a directory of a skill, as a package installs it.
+const DIR_MODE: u32 = 0o755;
 
 /// The skills directory of each agent, relative to the installation root.
 const AGENT_DIRS: [&str; 2] = [".claude/skills", ".agents/skills"];
@@ -38,6 +60,27 @@ pub struct InstalledSkill {
     pub name: String,
     /// The directory the skill was written to.
     pub path: PathBuf,
+}
+
+/// The folder the skills are placed under, which decides the mode of the
+/// folders made on the way to each agent's skills directory.
+#[derive(Debug, Clone, Copy)]
+pub enum Root<'a> {
+    /// A user's home directory, whose folders made here keep the mode the
+    /// user's umask gives them, as the rest of the home does.
+    Home(&'a Path),
+    /// A project, whose copy every user of the checkout reads, so the folders
+    /// made here take the mode a package installs a folder with.
+    Project(&'a Path),
+}
+
+impl<'a> Root<'a> {
+    /// Returns the folder itself.
+    fn path(self) -> &'a Path {
+        match self {
+            Self::Home(path) | Self::Project(path) => path,
+        }
+    }
 }
 
 /// The failure of [`install`].
@@ -59,7 +102,8 @@ pub enum InstallSkillsError {
 /// The failure of [`link`].
 #[derive(Debug, thiserror::Error)]
 pub enum LinkSkillsError {
-    /// The source folder could not be read, as when no clone holds it.
+    /// The skills of the development clone could not be read, as when no clone
+    /// holds them, or the tree that holds them is no git checkout.
     #[error("cannot read the skills of the development clone")]
     ReadSource(#[source] PathError),
     /// An agent's skills directory could not be created or resolved.
@@ -75,72 +119,97 @@ pub enum LinkSkillsError {
     },
 }
 
-/// Installs every bundled skill for Claude Code and Codex under `root`.
+/// Installs every bundled skill for Claude Code and Codex under `root`, and
+/// hands each skill to `placed` as soon as it is written: every skill into one
+/// agent's directory, then the next.
 ///
 /// Each skill replaces whatever its directory held before. An agent's skills
 /// directory is made where the links on its path lead, so a link to a folder
 /// not made yet makes that folder, and agent directories that resolve to one
-/// place are written once.
+/// place are written once. The folders made on the way to a skills directory
+/// take their mode from `root`. A failure of `placed` stops the install there.
 ///
 /// # Errors
 ///
 /// Returns [`InstallSkillsError::PrepareDirectory`] when a skills directory
-/// cannot be created or resolved, and [`InstallSkillsError::WriteSkill`] when
-/// a skill cannot be written.
-pub fn install(root: &Path) -> Result<Vec<InstalledSkill>, InstallSkillsError> {
+/// cannot be created or resolved, [`InstallSkillsError::WriteSkill`] when a
+/// skill cannot be written, and the error of `placed`.
+pub fn install<E>(
+    root: Root<'_>,
+    mut placed: impl FnMut(InstalledSkill) -> Result<(), E>,
+) -> Result<(), E>
+where
+    E: From<InstallSkillsError>,
+{
     let targets = prepare_targets(root).map_err(InstallSkillsError::PrepareDirectory)?;
     let mut skills: Vec<&Dir<'_>> = SKILLS.dirs().collect();
     skills.sort_by_key(|skill| skill.path());
-    let mut installed = Vec::new();
     for target in &targets {
         for skill in &skills {
             let name = skill.path().display().to_string();
             let path = target.join(skill.path());
             if let Err(source) = remove(&path).and_then(|()| write_tree(skill, target)) {
-                return Err(InstallSkillsError::WriteSkill { name, source });
+                return Err(InstallSkillsError::WriteSkill { name, source }.into());
             }
-            installed.push(InstalledSkill { name, path });
+            placed(InstalledSkill { name, path })?;
         }
     }
-    Ok(installed)
+    Ok(())
 }
 
-/// Links every skill folder under `source` for Claude Code and Codex under
-/// `root`.
+/// Links every skill folder of the git checkout `checkout` for Claude Code and
+/// Codex under `root`, and hands each link to `placed` as soon as it is made,
+/// as [`install`] hands each skill.
 ///
-/// Each link replaces whatever its place held before, so an edit to a skill
-/// under `source` applies with no further install. Agent directories that
-/// resolve to one place are linked once.
+/// Each link replaces whatever its place held before, so an edit to a skill in
+/// the checkout applies with no further install. Agent directories that
+/// resolve to one place are linked once, and the folders made on the way to
+/// them take their mode from `root`.
 ///
 /// # Errors
 ///
-/// Returns [`LinkSkillsError::ReadSource`] when `source` cannot be read,
-/// [`LinkSkillsError::PrepareDirectory`] when a skills directory cannot be
-/// created or resolved, and [`LinkSkillsError::LinkSkill`] when a link cannot
-/// be created.
-pub fn link(source: &Path, root: &Path) -> Result<Vec<InstalledSkill>, LinkSkillsError> {
-    let skills = source_skills(source).map_err(LinkSkillsError::ReadSource)?;
+/// Returns [`LinkSkillsError::ReadSource`] when `checkout` holds no `.git` or
+/// its skills folder cannot be read, [`LinkSkillsError::PrepareDirectory`] when
+/// a skills directory cannot be created or resolved,
+/// [`LinkSkillsError::LinkSkill`] when a link cannot be created, and the error
+/// of `placed`.
+pub fn link<E>(
+    checkout: &Path,
+    root: Root<'_>,
+    mut placed: impl FnMut(InstalledSkill) -> Result<(), E>,
+) -> Result<(), E>
+where
+    E: From<LinkSkillsError>,
+{
+    let skills = checkout_skills(checkout).map_err(LinkSkillsError::ReadSource)?;
     let targets = prepare_targets(root).map_err(LinkSkillsError::PrepareDirectory)?;
-    let mut linked = Vec::new();
     for target in &targets {
         for (name, skill) in &skills {
-            let name = name.clone();
-            let path = target.join(&name);
-            let placed =
+            let path = target.join(name);
+            let made =
                 remove(&path).and_then(|()| unix::fs::symlink(skill, &path).with_path(&path));
-            if let Err(source) = placed {
-                return Err(LinkSkillsError::LinkSkill { name, source });
+            if let Err(source) = made {
+                let name = name.clone();
+                return Err(LinkSkillsError::LinkSkill { name, source }.into());
             }
-            linked.push(InstalledSkill { name, path });
+            placed(InstalledSkill {
+                name: name.clone(),
+                path,
+            })?;
         }
     }
-    Ok(linked)
+    Ok(())
 }
 
-/// Returns the name and canonical path of each skill folder under `source`,
-/// in name order.
-fn source_skills(source: &Path) -> Result<Vec<(String, PathBuf)>, PathError> {
-    let source = fs::canonicalize(source).with_path(source)?;
+/// Returns the name and canonical path of each skill folder of the git
+/// checkout `checkout`, in name order.
+fn checkout_skills(checkout: &Path) -> Result<Vec<(String, PathBuf)>, PathError> {
+    // A source archive unpacked into an installer's cache holds the skills
+    // folder too, and a link into it breaks once the cache is cleaned.
+    let git = checkout.join(CHECKOUT_GIT);
+    fs::symlink_metadata(&git).with_path(&git)?;
+    let source = checkout.join(CHECKOUT_SKILLS);
+    let source = fs::canonicalize(&source).with_path(&source)?;
     let mut skills = Vec::new();
     for entry in fs::read_dir(&source).with_path(&source)? {
         let entry = entry.with_path(&source)?;
@@ -155,13 +224,24 @@ fn source_skills(source: &Path) -> Result<Vec<(String, PathBuf)>, PathError> {
 
 /// Creates the skills directory of each agent under `root`, where the links on
 /// its path lead, and returns their canonical paths, each once.
-fn prepare_targets(root: &Path) -> Result<Vec<PathBuf>, PathError> {
+fn prepare_targets(root: Root<'_>) -> Result<Vec<PathBuf>, PathError> {
     let mut targets = Vec::new();
     for dir in AGENT_DIRS {
         // `create_dir_all` takes a link to a folder not made yet for a file in
         // its way, so the links are followed first.
-        let path = resolve(&root.join(dir))?;
+        let path = resolve(&root.path().join(dir))?;
+        // A folder already there keeps its own mode.
+        let made: Vec<&Path> = match root {
+            Root::Home(_) => Vec::new(),
+            Root::Project(_) => path
+                .ancestors()
+                .take_while(|folder| fs::symlink_metadata(folder).is_err())
+                .collect(),
+        };
         fs::create_dir_all(&path).with_path(&path)?;
+        for folder in made {
+            fs::set_permissions(folder, Permissions::from_mode(DIR_MODE)).with_path(folder)?;
+        }
         let target = fs::canonicalize(&path).with_path(&path)?;
         if !targets.contains(&target) {
             targets.push(target);
@@ -218,7 +298,9 @@ fn remove(path: &Path) -> Result<(), PathError> {
     }
 }
 
-/// Writes the embedded directory `dir`, with everything in it, under `root`.
+/// Writes the embedded directory `dir`, with everything in it, under `root`,
+/// each file and directory under the mode a package installs it with, whatever
+/// the umask.
 fn write_tree(dir: &Dir<'_>, root: &Path) -> Result<(), PathError> {
     let path = root.join(dir.path());
     fs::create_dir(&path).with_path(&path)?;
@@ -228,8 +310,9 @@ fn write_tree(dir: &Dir<'_>, root: &Path) -> Result<(), PathError> {
             DirEntry::File(file) => {
                 let path = root.join(file.path());
                 fs::write(&path, file.contents()).with_path(&path)?;
+                fs::set_permissions(&path, Permissions::from_mode(FILE_MODE)).with_path(&path)?;
             }
         }
     }
-    Ok(())
+    fs::set_permissions(&path, Permissions::from_mode(DIR_MODE)).with_path(&path)
 }

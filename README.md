@@ -33,9 +33,11 @@ when the template changes, projects created from it can pull updates via
    ```
 
    It renders the template with cruft, renames the scaffold when the repository
-   name differs from `project.name`, links `CLAUDE.md` to `AGENTS.md`, generates
-   `Cargo.lock` for a Rust tool, and makes one commit on the context's branch,
-   which it pushes. `--local` skips the push.
+   name differs from `project.name`, and links `CLAUDE.md` to `AGENTS.md`. For a
+   Rust tool it also generates `Cargo.lock`, writes `THIRD-PARTY-NOTICES.txt`
+   with cargo-about, and copies the standard library's notice from the pinned
+   toolchain. It then makes one commit on the context's branch, which it pushes.
+   `--local` skips the push.
 
 See the README in each template subdirectory for the context file and what the
 template renders.

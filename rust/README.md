@@ -9,9 +9,13 @@ binary wheel.
 - [rustup](https://rustup.rs)
 - [Cruft](https://cruft.github.io/cruft/)
 - Git
+- [cargo-about](https://github.com/EmbarkStudios/cargo-about), at the version
+  the template's build workflow pins
 
 Rendering the template runs `cargo fmt`, so `cruft create`, `cruft update` and
-`cruft diff` all need cargo and the toolchain the context pins.
+`cruft diff` all need cargo and the toolchain the context pins. `init.sh` writes
+the project's `Cargo.lock` and, with cargo-about, its `THIRD-PARTY-NOTICES.txt`,
+and copies the standard library's notice from the pinned toolchain.
 
 ## What You Get
 
@@ -27,6 +31,7 @@ Rendering the template runs `cargo fmt`, so `cruft create`, `cruft update` and
 │   └── <tool>-core/       Domain library, with the skill installer
 ├── docs/                  Sphinx documentation
 ├── examples/              Example projects
+├── licenses/              Notices of the toolchain code the binary links
 ├── <tool>/
 │   └── skills/            Skill definitions, embedded in the binary
 │       └── <tool>/
@@ -37,6 +42,8 @@ Rendering the template runs `cargo fmt`, so `cruft create`, `cruft update` and
 ├── .pre-commit-config.yaml
 ├── .python-version
 ├── .readthedocs.yaml
+├── about.hbs              Template of THIRD-PARTY-NOTICES.txt
+├── about.toml             cargo-about configuration
 ├── AGENTS.md
 ├── Cargo.lock
 ├── Cargo.toml
@@ -48,7 +55,8 @@ Rendering the template runs `cargo fmt`, so `cruft create`, `cruft update` and
 ├── pyproject.toml
 ├── README.md
 ├── rust-toolchain.toml
-└── rustfmt.toml
+├── rustfmt.toml
+└── THIRD-PARTY-NOTICES.txt  License texts of the crates the binary links
 ```
 
 ## Codecov
@@ -101,7 +109,7 @@ template changes before scaffolding.
    - `default_python` — Python version for `.python-version`, CI, and Read the
      Docs (required)
    - `rust_toolchain` — exact stable Rust release for `rust-toolchain.toml` and
-     `rust-version`, e.g. `1.100.0` (required)
+     `rust-version`, e.g. `1.100.0`, 1.89.0 or later (required)
    - `project.name` — tool name (binary, skill folder and crate prefix), in
      lowercase letters, digits and underscores, starting with a letter
    - `project.package` — PyPI package name (for install commands and badges)

@@ -32,6 +32,33 @@ jobs:
       - name: Check Rust advisories
         if: startsWith(github.ref, 'refs/tags/v')
         run: cargo deny --locked check advisories
+      - name: Install the notices generator
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-about@0.9.3
+      - name: Check third-party notices match Cargo.lock
+        run: |
+          cargo fetch --locked
+          cargo about generate --frozen --fail --manifest-path crates/{{ cookiecutter.project.name | replace('_', '-') }}-cli/Cargo.toml \
+            --config about.toml --output-file THIRD-PARTY-NOTICES.txt about.hbs
+          stale=$(git status --porcelain -- THIRD-PARTY-NOTICES.txt)
+          if [[ -n "$stale" ]]; then
+            echo "::error::THIRD-PARTY-NOTICES.txt is stale: regenerate it with cargo about (AGENTS.md)"
+            exit 1
+          fi
+      - name: Check the toolchain's notices match the pinned toolchain
+        run: |
+          rustup component add rust-src
+          sysroot=$(rustc --print sysroot)
+          builtins="$sysroot/lib/rustlib/src/rust/library/compiler-builtins"
+          stale=""
+          cmp -s licenses/rust/COPYRIGHT-library.html "$sysroot/share/doc/rust/COPYRIGHT-library.html" || stale="$stale licenses/rust/COPYRIGHT-library.html"
+          cmp -s licenses/compiler-builtins/LICENSE.txt "$builtins/LICENSE.txt" || stale="$stale licenses/compiler-builtins/LICENSE.txt"
+          cmp -s licenses/compiler-builtins/libm/LICENSE.txt "$builtins/libm/LICENSE.txt" || stale="$stale licenses/compiler-builtins/libm/LICENSE.txt"
+          if [[ -n "$stale" ]]; then
+            echo "::error::these differ from the pinned toolchain's, so copy them from it (AGENTS.md):$stale"
+            exit 1
+          fi
       - name: Build sdist
         uses: PyO3/maturin-action@v1
         with:
@@ -76,6 +103,29 @@ jobs:
           PY
       - name: Check distribution metadata
         run: uvx twine check dist/*
+      - name: Check sdist ships the license files and the notices
+        run: |
+          python3 - <<'PY'
+          import fnmatch, pathlib, subprocess, tarfile, tomllib
+
+          files = tomllib.load(open('pyproject.toml', 'rb'))['project']['license-files']
+          if 'THIRD-PARTY-NOTICES.txt' not in files:
+              raise SystemExit('::error::license-files lacks THIRD-PARTY-NOTICES.txt')
+          # listing license-files turns off maturin's search for these root files, so each must match an entry to ship
+          tracked = subprocess.run(['git', 'ls-files'], capture_output=True, text=True, check=True).stdout.splitlines()
+          own = [name for name in tracked if '/' not in name and any(fnmatch.fnmatchcase(name, pattern) for pattern in ('LICEN[CS]E*', 'COPYING*', 'NOTICE*', 'AUTHORS*'))]
+          unlisted = [name for name in own if not any(fnmatch.fnmatchcase(name, entry) for entry in files)]
+          if unlisted:
+              raise SystemExit(f"::error::license-files lacks {', '.join(unlisted)}, the project's own")
+          sdist = next(pathlib.Path('dist').glob('*.tar.gz'))
+          # the sdist nests every path under its top folder
+          names = {name.split('/', 1)[-1] for name in tarfile.open(sdist).getnames()}
+          # an entry may be a glob, which ships each file it matches
+          missing = [entry for entry in files if not any(fnmatch.fnmatchcase(name, entry) for name in names)]
+          if missing:
+              raise SystemExit(f'::error::sdist lacks {", ".join(missing)}')
+          print(f'The sdist ships {", ".join(files)}')
+          PY
       - name: Check sdist ships every tracked skill file
         run: |
           export LC_ALL=C
@@ -150,6 +200,48 @@ jobs:
             echo "::error::wheel should hold only the binary, found: $entries"
             exit 1
           fi
+      - name: Check wheel ships the license files and the notices
+        run: |
+          python3 - <<'PY'
+          import fnmatch, pathlib, tomllib, zipfile
+
+          files = tomllib.load(open('pyproject.toml', 'rb'))['project']['license-files']
+          # every binary links the standard library and routines of compiler-builtins statically, and a musl binary links musl libc too
+          required = (
+              'THIRD-PARTY-NOTICES.txt',
+              'licenses/compiler-builtins/LICENSE.txt',
+              'licenses/compiler-builtins/libm/LICENSE.txt',
+              'licenses/musl/COPYRIGHT',
+              'licenses/rust/COPYRIGHT-library.html',
+          )
+          for name in required:
+              if name not in files:
+                  raise SystemExit(f'::error::license-files lacks {name}')
+          wheel = next(pathlib.Path('dist').glob('*.whl'))
+          # a wheel keeps each license file's path under its dist-info licenses folder
+          names = {name.split('.dist-info/licenses/', 1)[-1] for name in zipfile.ZipFile(wheel).namelist()}
+          # an entry may be a glob, which ships each file it matches
+          missing = [entry for entry in files if not any(fnmatch.fnmatchcase(name, entry) for name in names)]
+          if missing:
+              raise SystemExit(f'::error::wheel lacks {", ".join(missing)}')
+          print(f'The wheel ships {", ".join(files)}')
+          PY
+      - name: Check musl's notice is that of the toolchain's musl
+        if: matrix.manylinux == 'musllinux_1_2'
+        run: |
+          rustup target add {% raw %}${{ matrix.target }}{% endraw %}
+          libc="$(rustc --print sysroot)/lib/rustlib/{% raw %}${{ matrix.target }}{% endraw %}/lib/self-contained/libc.a"
+          # musl's static library holds its release as a string of its own
+          release=$(strings -a "$libc" | grep -x -E '[0-9]+\.[0-9]+\.[0-9]+' || true)
+          if [[ -z "$release" || "$release" == *$'\n'* ]]; then
+            echo "::error::cannot read one musl release from $libc, found: ${release:-none}"
+            exit 1
+          fi
+          if ! grep -q -x -F "$release" licenses/musl/RELEASES; then
+            echo "::error::the toolchain links musl $release, which licenses/musl/RELEASES does not list: put that release's COPYRIGHT in licenses/musl/ and list it (AGENTS.md)"
+            exit 1
+          fi
+          echo "The toolchain links musl $release, whose COPYRIGHT licenses/musl/ holds"
       - name: Smoke-test installed wheel
         if: matrix.manylinux != 'musllinux_1_2'
         run: |

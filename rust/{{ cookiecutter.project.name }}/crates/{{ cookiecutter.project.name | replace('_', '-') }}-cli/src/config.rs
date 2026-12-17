@@ -28,6 +28,10 @@ impl Config {
 /// Returns the home directory that `home`, the value of `HOME`, names, or the
 /// user's entry in the user database where it is unset or empty. An empty path
 /// names no home.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "the configuration module reads the user database where `HOME` names no home"
+)]
 fn home(home: Option<OsString>) -> Option<PathBuf> {
     // std's `home_dir` reads `HOME` again before the user database. Before
     // Rust 1.90 it returns an empty `HOME` as it is, and every version returns

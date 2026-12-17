@@ -9,8 +9,10 @@ use std::path::PathBuf;
 
 use anyhow::Context as _;
 use {{ cookiecutter.project.name }}_core::skill;
+use {{ cookiecutter.project.name }}_core::skill::InstallSkillsError;
 use {{ cookiecutter.project.name }}_core::skill::InstalledSkill;
 use {{ cookiecutter.project.name }}_core::skill::LinkSkillsError;
+use {{ cookiecutter.project.name }}_core::skill::Root;
 use tempfile::TempDir;
 
 use crate::support::TestResult;
@@ -22,14 +24,14 @@ fn install_copies_the_bundled_skills_and_replaces_an_earlier_copy() -> TestResul
     let (_guard, root) = temp_root()?;
     let bundled = read_tree(Path::new(skill::SOURCE_DIR))?;
 
-    let installed = skill::install(&root)?;
+    let installed = install(&root)?;
     assert_eq!(read_tree(&root.join(".claude/skills"))?, bundled);
     assert_eq!(read_tree(&root.join(".agents/skills"))?, bundled);
 
     let first = installed.first().context("a skill should be bundled")?;
     fs::write(first.path.join("stray.md"), "left by an earlier version")?;
     fs::remove_file(first.path.join("SKILL.md"))?;
-    assert_eq!(skill::install(&root)?, installed);
+    assert_eq!(install(&root)?, installed);
     assert_eq!(read_tree(&root.join(".claude/skills"))?, bundled);
     assert_eq!(read_tree(&root.join(".agents/skills"))?, bundled);
     Ok(())
@@ -101,9 +103,9 @@ fn skills_are_placed_where_the_links_on_an_agent_directory_lead() -> TestResult 
             }
 
             let placed: TestResult<Vec<InstalledSkill>> = if linking {
-                skill::link(Path::new(skill::SOURCE_DIR), &root).map_err(Into::into)
+                link(Path::new(skill::CHECKOUT_DIR), &root).map_err(Into::into)
             } else {
-                skill::install(&root).map_err(Into::into)
+                install(&root).map_err(Into::into)
             };
             let case = format!("{links:?}, linking: {linking}");
             match places {
@@ -144,9 +146,9 @@ fn skills_are_placed_where_the_links_on_an_agent_directory_lead() -> TestResult 
 fn link_points_both_agents_at_the_source_folder() -> TestResult {
     let (_guard, root) = temp_root()?;
     let source = Path::new(skill::SOURCE_DIR).canonicalize()?;
-    let installed = skill::install(&root)?;
+    let installed = install(&root)?;
 
-    let linked = skill::link(&source, &root)?;
+    let linked = link(Path::new(skill::CHECKOUT_DIR), &root)?;
     assert_eq!(linked, installed);
     for skill in &linked {
         assert_eq!(fs::read_link(&skill.path)?, source.join(&skill.name));
@@ -158,17 +160,84 @@ fn link_points_both_agents_at_the_source_folder() -> TestResult {
     Ok(())
 }
 
-/// Checks that a source folder that is not there is a typed failure, which is
-/// what a binary built on another machine meets.
+/// Checks that a link is made only into a git checkout: a tree that is not
+/// there, which a binary built on another machine meets, and a tree that holds
+/// the skills but no `.git`, as a source archive unpacked into an installer's
+/// cache does, are typed failures that write nothing. From a checkout, every
+/// skill is linked into one agent's folder, then the next.
 #[test]
-fn link_fails_when_the_source_folder_is_missing() -> TestResult {
-    let (_guard, root) = temp_root()?;
-    let result = skill::link(&root.join("no-clone"), &root);
-    assert!(
-        matches!(result, Err(LinkSkillsError::ReadSource(_))),
-        "{result:?}"
-    );
+fn link_takes_the_skills_of_a_checkout_alone() -> TestResult {
+    let names = ["alpha", "beta"];
+    // Each case is whether the tree holds the skills, and whether it holds a
+    // `.git`.
+    for (skills, git) in [(false, false), (true, false), (true, true)] {
+        let (_guard, root) = temp_root()?;
+        let tree = root.join("tree");
+        let source = tree.join("{{ cookiecutter.project.name }}/skills");
+        if skills {
+            for name in names {
+                fs::create_dir_all(source.join(name))?;
+                fs::write(source.join(name).join("SKILL.md"), "a skill\n")?;
+            }
+        }
+        if git {
+            fs::create_dir(tree.join(".git"))?;
+        }
+        let home = root.join("home");
+        fs::create_dir(&home)?;
+
+        let result = link(&tree, &home);
+        if git {
+            let mut expected = Vec::new();
+            for agent in [".claude/skills", ".agents/skills"] {
+                for name in names {
+                    expected.push((home.join(agent).join(name), source.join(name)));
+                }
+            }
+            let mut found = Vec::new();
+            for placed in result? {
+                let target = fs::read_link(&placed.path)?;
+                found.push((placed.path, target));
+            }
+            assert_eq!(found, expected);
+        } else {
+            assert!(
+                matches!(result, Err(LinkSkillsError::ReadSource(_))),
+                "skills: {skills}, {result:?}"
+            );
+            assert_eq!(fs::read_dir(&home)?.count(), 0, "skills: {skills}");
+        }
+    }
     Ok(())
+}
+
+/// Installs the bundled skills under `root`, as under a home, and returns each
+/// as placed.
+fn install(root: &Path) -> Result<Vec<InstalledSkill>, InstallSkillsError> {
+    let mut placed = Vec::new();
+    skill::install(
+        Root::Home(root),
+        |skill| -> Result<(), InstallSkillsError> {
+            placed.push(skill);
+            Ok(())
+        },
+    )?;
+    Ok(placed)
+}
+
+/// Links the skills of the checkout `checkout` under `root`, as under a home,
+/// and returns each link as placed.
+fn link(checkout: &Path, root: &Path) -> Result<Vec<InstalledSkill>, LinkSkillsError> {
+    let mut placed = Vec::new();
+    skill::link(
+        checkout,
+        Root::Home(root),
+        |skill| -> Result<(), LinkSkillsError> {
+            placed.push(skill);
+            Ok(())
+        },
+    )?;
+    Ok(placed)
 }
 
 /// Creates a temporary directory for one test and returns it with its
