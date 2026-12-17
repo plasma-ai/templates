@@ -1,8 +1,10 @@
 //! The agent skills bundled with the binary, and their installation.
 
 use std::fs;
+use std::fs::Permissions;
 use std::io;
 use std::os::unix;
+use std::os::unix::fs::PermissionsExt as _;
 use std::path;
 use std::path::Component;
 use std::path::Path;
@@ -35,6 +37,12 @@ const CHECKOUT_SKILLS: &str = "{{ cookiecutter.project.name }}/skills";
 
 /// The git folder or file that marks a checkout, relative to its root.
 const CHECKOUT_GIT: &str = ".git";
+
+/// The mode of a file of a skill, as a package installs it.
+const FILE_MODE: u32 = 0o644;
+
+/// The mode of a directory of a skill, as a package installs it.
+const DIR_MODE: u32 = 0o755;
 
 /// The skills directory of each agent, relative to the installation root.
 const AGENT_DIRS: [&str; 2] = [".claude/skills", ".agents/skills"];
@@ -257,7 +265,9 @@ fn remove(path: &Path) -> Result<(), PathError> {
     }
 }
 
-/// Writes the embedded directory `dir`, with everything in it, under `root`.
+/// Writes the embedded directory `dir`, with everything in it, under `root`,
+/// each file and directory under the mode a package installs it with, whatever
+/// the umask.
 fn write_tree(dir: &Dir<'_>, root: &Path) -> Result<(), PathError> {
     let path = root.join(dir.path());
     fs::create_dir(&path).with_path(&path)?;
@@ -267,8 +277,9 @@ fn write_tree(dir: &Dir<'_>, root: &Path) -> Result<(), PathError> {
             DirEntry::File(file) => {
                 let path = root.join(file.path());
                 fs::write(&path, file.contents()).with_path(&path)?;
+                fs::set_permissions(&path, Permissions::from_mode(FILE_MODE)).with_path(&path)?;
             }
         }
     }
-    Ok(())
+    fs::set_permissions(&path, Permissions::from_mode(DIR_MODE)).with_path(&path)
 }

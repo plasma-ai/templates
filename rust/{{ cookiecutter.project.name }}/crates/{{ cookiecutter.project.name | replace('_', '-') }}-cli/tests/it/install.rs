@@ -27,6 +27,26 @@ fn install_writes_the_skill_for_both_agents() -> TestResult {
     Ok(())
 }
 
+/// Checks that the skill's files and folders take the modes a package installs
+/// them with whatever the umask, so another user can read a project's copy.
+#[test]
+fn install_writes_fixed_modes_under_any_umask() -> TestResult {
+    let sandbox = Sandbox::new()?;
+    let output = sandbox.observe(sandbox.shell("umask 077; exec \"$0\" install"))?;
+    assert!(output.status.success(), "{output}");
+    let skill = sandbox.home().join(".claude/skills/{{ cookiecutter.project.name }}");
+    for (path, mode) in [
+        (skill.clone(), 0o755),
+        (skill.join("SKILL.md"), 0o644),
+        (skill.join("agents"), 0o755),
+        (skill.join("agents/openai.yaml"), 0o644),
+    ] {
+        let found = fs::metadata(&path)?.permissions().mode() & 0o7777;
+        assert_eq!(found, mode, "{}", path.display());
+    }
+    Ok(())
+}
+
 /// Checks that `--project` installs into the working directory, and that
 /// `--quiet` silences the narration.
 #[test]
