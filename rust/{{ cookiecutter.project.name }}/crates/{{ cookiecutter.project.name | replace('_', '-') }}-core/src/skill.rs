@@ -88,38 +88,49 @@ pub enum LinkSkillsError {
     },
 }
 
-/// Installs every bundled skill for Claude Code and Codex under `root`.
+/// Installs every bundled skill for Claude Code and Codex under `root`, and
+/// hands each skill to `placed` as soon as it is written: one skill after
+/// another, into each agent's directory in turn.
 ///
 /// Each skill replaces whatever its directory held before. An agent's skills
 /// directory is made where the links on its path lead, so a link to a folder
 /// not made yet makes that folder, and agent directories that resolve to one
-/// place are written once.
+/// place are written once. A failure of `placed` stops the install there.
 ///
 /// # Errors
 ///
 /// Returns [`InstallSkillsError::PrepareDirectory`] when a skills directory
-/// cannot be created or resolved, and [`InstallSkillsError::WriteSkill`] when
-/// a skill cannot be written.
-pub fn install(root: &Path) -> Result<Vec<InstalledSkill>, InstallSkillsError> {
+/// cannot be created or resolved, [`InstallSkillsError::WriteSkill`] when a
+/// skill cannot be written, and the error of `placed`.
+pub fn install<E>(
+    root: &Path,
+    mut placed: impl FnMut(InstalledSkill) -> Result<(), E>,
+) -> Result<(), E>
+where
+    E: From<InstallSkillsError>,
+{
     let targets = prepare_targets(root).map_err(InstallSkillsError::PrepareDirectory)?;
     let mut skills: Vec<&Dir<'_>> = SKILLS.dirs().collect();
     skills.sort_by_key(|skill| skill.path());
-    let mut installed = Vec::new();
-    for target in &targets {
-        for skill in &skills {
-            let name = skill.path().display().to_string();
+    for skill in &skills {
+        let name = skill.path().display().to_string();
+        for target in &targets {
             let path = target.join(skill.path());
             if let Err(source) = remove(&path).and_then(|()| write_tree(skill, target)) {
-                return Err(InstallSkillsError::WriteSkill { name, source });
+                return Err(InstallSkillsError::WriteSkill { name, source }.into());
             }
-            installed.push(InstalledSkill { name, path });
+            placed(InstalledSkill {
+                name: name.clone(),
+                path,
+            })?;
         }
     }
-    Ok(installed)
+    Ok(())
 }
 
 /// Links every skill folder of the git checkout `checkout` for Claude Code and
-/// Codex under `root`.
+/// Codex under `root`, and hands each link to `placed` as soon as it is made,
+/// as [`install`] hands each skill.
 ///
 /// Each link replaces whatever its place held before, so an edit to a skill in
 /// the checkout applies with no further install. Agent directories that
@@ -129,25 +140,35 @@ pub fn install(root: &Path) -> Result<Vec<InstalledSkill>, InstallSkillsError> {
 ///
 /// Returns [`LinkSkillsError::ReadSource`] when `checkout` holds no `.git` or
 /// its skills folder cannot be read, [`LinkSkillsError::PrepareDirectory`] when
-/// a skills directory cannot be created or resolved, and
-/// [`LinkSkillsError::LinkSkill`] when a link cannot be created.
-pub fn link(checkout: &Path, root: &Path) -> Result<Vec<InstalledSkill>, LinkSkillsError> {
+/// a skills directory cannot be created or resolved,
+/// [`LinkSkillsError::LinkSkill`] when a link cannot be created, and the error
+/// of `placed`.
+pub fn link<E>(
+    checkout: &Path,
+    root: &Path,
+    mut placed: impl FnMut(InstalledSkill) -> Result<(), E>,
+) -> Result<(), E>
+where
+    E: From<LinkSkillsError>,
+{
     let skills = checkout_skills(checkout).map_err(LinkSkillsError::ReadSource)?;
     let targets = prepare_targets(root).map_err(LinkSkillsError::PrepareDirectory)?;
-    let mut linked = Vec::new();
-    for target in &targets {
-        for (name, skill) in &skills {
-            let name = name.clone();
-            let path = target.join(&name);
-            let placed =
+    for (name, skill) in &skills {
+        for target in &targets {
+            let path = target.join(name);
+            let made =
                 remove(&path).and_then(|()| unix::fs::symlink(skill, &path).with_path(&path));
-            if let Err(source) = placed {
-                return Err(LinkSkillsError::LinkSkill { name, source });
+            if let Err(source) = made {
+                let name = name.clone();
+                return Err(LinkSkillsError::LinkSkill { name, source }.into());
             }
-            linked.push(InstalledSkill { name, path });
+            placed(InstalledSkill {
+                name: name.clone(),
+                path,
+            })?;
         }
     }
-    Ok(linked)
+    Ok(())
 }
 
 /// Returns the name and canonical path of each skill folder of the git

@@ -1,7 +1,9 @@
 //! Tests for the `install` command.
 
 use std::fs;
+use std::fs::Permissions;
 use std::os::unix;
+use std::os::unix::fs::PermissionsExt as _;
 
 use insta::assert_snapshot;
 
@@ -88,5 +90,28 @@ fn a_failure_prints_its_cause_chain() -> TestResult {
     caused by: Not a directory (os error 20)
     [exit status: 2]
     "#);
+    Ok(())
+}
+
+/// Checks that each skill is named as it lands, so a failure in the second
+/// agent's directory still names the copy already written in the first.
+#[test]
+fn a_failure_after_a_copy_names_the_copy() -> TestResult {
+    let sandbox = Sandbox::new()?;
+    let agents = sandbox.home().join(".agents/skills");
+    fs::create_dir_all(&agents)?;
+    fs::set_permissions(&agents, Permissions::from_mode(0o555))?;
+    let output = sandbox.run(&["install"]);
+    fs::set_permissions(&agents, Permissions::from_mode(0o755))?;
+    assert_snapshot!(output?, @r#"
+    ------- stderr -------
+    Installed {{ cookiecutter.project.name }} -> [ROOT]/home/.claude/skills/{{ cookiecutter.project.name }}.
+    error: cannot write skill "{{ cookiecutter.project.name }}"
+    caused by: cannot access "[ROOT]/home/.agents/skills/{{ cookiecutter.project.name }}"
+    caused by: Permission denied (os error 13)
+    [exit status: 2]
+    "#);
+    let skill = sandbox.home().join(".claude/skills/{{ cookiecutter.project.name }}/SKILL.md");
+    assert!(skill.is_file(), "{} should exist", skill.display());
     Ok(())
 }

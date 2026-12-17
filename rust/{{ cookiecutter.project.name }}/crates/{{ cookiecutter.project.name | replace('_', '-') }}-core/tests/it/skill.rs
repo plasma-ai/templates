@@ -9,6 +9,7 @@ use std::path::PathBuf;
 
 use anyhow::Context as _;
 use {{ cookiecutter.project.name }}_core::skill;
+use {{ cookiecutter.project.name }}_core::skill::InstallSkillsError;
 use {{ cookiecutter.project.name }}_core::skill::InstalledSkill;
 use {{ cookiecutter.project.name }}_core::skill::LinkSkillsError;
 use tempfile::TempDir;
@@ -22,14 +23,14 @@ fn install_copies_the_bundled_skills_and_replaces_an_earlier_copy() -> TestResul
     let (_guard, root) = temp_root()?;
     let bundled = read_tree(Path::new(skill::SOURCE_DIR))?;
 
-    let installed = skill::install(&root)?;
+    let installed = install(&root)?;
     assert_eq!(read_tree(&root.join(".claude/skills"))?, bundled);
     assert_eq!(read_tree(&root.join(".agents/skills"))?, bundled);
 
     let first = installed.first().context("a skill should be bundled")?;
     fs::write(first.path.join("stray.md"), "left by an earlier version")?;
     fs::remove_file(first.path.join("SKILL.md"))?;
-    assert_eq!(skill::install(&root)?, installed);
+    assert_eq!(install(&root)?, installed);
     assert_eq!(read_tree(&root.join(".claude/skills"))?, bundled);
     assert_eq!(read_tree(&root.join(".agents/skills"))?, bundled);
     Ok(())
@@ -101,17 +102,17 @@ fn skills_are_placed_where_the_links_on_an_agent_directory_lead() -> TestResult 
             }
 
             let placed: TestResult<Vec<InstalledSkill>> = if linking {
-                skill::link(Path::new(skill::CHECKOUT_DIR), &root).map_err(Into::into)
+                link(Path::new(skill::CHECKOUT_DIR), &root).map_err(Into::into)
             } else {
-                skill::install(&root).map_err(Into::into)
+                install(&root).map_err(Into::into)
             };
             let case = format!("{links:?}, linking: {linking}");
             match places {
                 Some(places) => {
                     let paths: Vec<PathBuf> = placed?.into_iter().map(|skill| skill.path).collect();
                     let mut expected = Vec::new();
-                    for place in places {
-                        for name in &names {
+                    for name in &names {
+                        for place in places {
                             expected.push(root.join(place).join(name));
                         }
                     }
@@ -144,9 +145,9 @@ fn skills_are_placed_where_the_links_on_an_agent_directory_lead() -> TestResult 
 fn link_points_both_agents_at_the_source_folder() -> TestResult {
     let (_guard, root) = temp_root()?;
     let source = Path::new(skill::SOURCE_DIR).canonicalize()?;
-    let installed = skill::install(&root)?;
+    let installed = install(&root)?;
 
-    let linked = skill::link(Path::new(skill::CHECKOUT_DIR), &root)?;
+    let linked = link(Path::new(skill::CHECKOUT_DIR), &root)?;
     assert_eq!(linked, installed);
     for skill in &linked {
         assert_eq!(fs::read_link(&skill.path)?, source.join(&skill.name));
@@ -180,7 +181,7 @@ fn link_takes_the_skills_of_a_checkout_alone() -> TestResult {
         let home = root.join("home");
         fs::create_dir(&home)?;
 
-        let result = skill::link(&tree, &home);
+        let result = link(&tree, &home);
         if git {
             let linked = result?;
             assert_eq!(linked.len(), 2);
@@ -196,6 +197,27 @@ fn link_takes_the_skills_of_a_checkout_alone() -> TestResult {
         }
     }
     Ok(())
+}
+
+/// Installs the bundled skills under `root`, and returns each as placed.
+fn install(root: &Path) -> Result<Vec<InstalledSkill>, InstallSkillsError> {
+    let mut placed = Vec::new();
+    skill::install(root, |skill| -> Result<(), InstallSkillsError> {
+        placed.push(skill);
+        Ok(())
+    })?;
+    Ok(placed)
+}
+
+/// Links the skills of the checkout `checkout` under `root`, and returns each
+/// link as placed.
+fn link(checkout: &Path, root: &Path) -> Result<Vec<InstalledSkill>, LinkSkillsError> {
+    let mut placed = Vec::new();
+    skill::link(checkout, root, |skill| -> Result<(), LinkSkillsError> {
+        placed.push(skill);
+        Ok(())
+    })?;
+    Ok(placed)
 }
 
 /// Creates a temporary directory for one test and returns it with its
