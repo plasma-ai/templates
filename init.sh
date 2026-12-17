@@ -160,6 +160,18 @@ if ! command -v python3 &>/dev/null; then
     echo "Error: python3 is required (brew install python)" >&2
     exit 1
 fi
+# a template whose build workflow pins cargo-about needs that version here,
+# or the build job finds the notices it writes below stale; the folder name is
+# the template's literal one
+WORKFLOW="$(dirname "$0")/$TEMPLATE/{{ cookiecutter.project.name }}/.github/workflows/build.yaml"
+ABOUT=""
+if [[ -f "$WORKFLOW" ]]; then
+    ABOUT=$(sed -n 's/^ *tool: cargo-about@//p' "$WORKFLOW")
+fi
+if [[ -n "$ABOUT" && "$(cargo about --version 2>/dev/null)" != "cargo-about $ABOUT" ]]; then
+    echo "Error: cargo-about $ABOUT is required (cargo install --locked cargo-about@$ABOUT)" >&2
+    exit 1
+fi
 
 # create project from template via cruft
 cruft create "https://github.com/$ORG/templates.git" --no-input --directory="$TEMPLATE" -E "$CONTEXT"
@@ -191,6 +203,14 @@ ln -s AGENTS.md CLAUDE.md
 # -q: suppress cargo's locking chatter
 if [[ -f Cargo.toml ]]; then
     cargo generate-lockfile -q
+fi
+
+# write the license notices of the crates the lockfile names, for the same
+# reason; the build job writes them again and fails where they differ
+if [[ -f about.toml ]]; then
+    cargo fetch --locked -q
+    cargo about generate --frozen --fail --manifest-path "crates/${SCAFFOLD//_/-}-cli/Cargo.toml" \
+        --config about.toml --output-file THIRD-PARTY-NOTICES.txt about.hbs
 fi
 
 # initialize git on the context's default branch

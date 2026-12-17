@@ -31,7 +31,7 @@ below):
 rustup toolchain install
 
 # install the cargo tools, at the versions the workflows' tool: lines name
-cargo install --locked cargo-nextest@<version> cargo-deny@<version> cargo-shear@<version>
+cargo install --locked cargo-nextest@<version> cargo-deny@<version> cargo-shear@<version> cargo-about@<version>
 
 # install the snapshot review tool (local only: no workflow uses it)
 cargo install --locked cargo-insta
@@ -56,10 +56,44 @@ uv run --no-sync pre-commit run [--all-files]
 # run supply-chain checks
 cargo deny --locked check bans licenses sources
 cargo shear --locked
+
+# write the license notices again after a change to Cargo.lock
+cargo fetch --locked
+cargo about generate --frozen --fail --manifest-path crates/{{ cookiecutter.project.name | replace('_', '-') }}-cli/Cargo.toml \
+    --config about.toml --output-file THIRD-PARTY-NOTICES.txt about.hbs
 ```
 
 The Cargo workspace under `crates/` is tested with `cargo-nextest`, and the
 pre-commit hooks run `cargo fmt` and `cargo clippy` on it.
+
+The wheels and the sdist carry the license texts of the code the binary links,
+as the files of `license-files` in `pyproject.toml`. A `license` expression, if
+the project sets one, names the project's own license alone, and a license file
+of its own joins `license-files`. The `build` job fails an sdist, and the
+`wheels` job a wheel, that lacks a file of the list.
+
+- **`THIRD-PARTY-NOTICES.txt`** holds the license text of every crate the binary
+  links, for each target a wheel or the sdist builds, as `cargo-about` writes it
+  from `about.toml` and `about.hbs`. A change to `Cargo.lock` writes it again in
+  the same commit, with the commands above; the `build` job writes it again and
+  fails where it differs. A crate that ships no license file gets the SPDX
+  template, whose copyright line is a placeholder, so `about.hbs` prints the
+  copyright line of the crate's repository under its name, as it does for
+  `include_dir`. A crate with a license outside `accepted` fails the generation,
+  as it fails `cargo deny`, and is added to both lists together.
+- **`licenses/`** holds the notices of the toolchain code the binary links
+  statically. Every binary links routines of compiler-builtins:
+  `licenses/compiler-builtins/` holds the `LICENSE.txt` and `libm/LICENSE.txt`
+  of `library/compiler-builtins/` in the toolchain's `rust-src` component, as
+  `lib/rustlib/src/rust/` under `rustc --print sysroot` holds them. A musl
+  binary also links musl libc: `licenses/musl/COPYRIGHT` is the `COPYRIGHT` of
+  the musl release the toolchain ships, the version `strings` finds in
+  `lib/rustlib/<target>/lib/self-contained/libc.a` under the sysroot. Each file
+  is kept byte for byte. A change of the pinned toolchain compares them with the
+  new toolchain's, and replaces any that differs in the same commit.
+
+The hooks leave `THIRD-PARTY-NOTICES.txt` and `licenses/` as written: the
+top-level `exclude` of `.pre-commit-config.yaml` skips them.
 
 ## Consistency
 
