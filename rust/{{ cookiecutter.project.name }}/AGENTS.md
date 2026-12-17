@@ -65,6 +65,7 @@ cargo about generate --frozen --fail --manifest-path crates/{{ cookiecutter.proj
 # copy the toolchain's notices again after a change of the pinned toolchain
 rustup component add rust-src
 SYSROOT=$(rustc --print sysroot)
+mkdir -p licenses/rust
 cp "$SYSROOT/share/doc/rust/COPYRIGHT-library.html" licenses/rust/
 cp "$SYSROOT/lib/rustlib/src/rust/library/compiler-builtins/LICENSE.txt" licenses/compiler-builtins/
 cp "$SYSROOT/lib/rustlib/src/rust/library/compiler-builtins/libm/LICENSE.txt" licenses/compiler-builtins/libm/
