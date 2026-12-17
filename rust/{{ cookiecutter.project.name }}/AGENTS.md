@@ -90,10 +90,13 @@ the list.
   of `library/compiler-builtins/` in the toolchain's `rust-src` component, as
   `lib/rustlib/src/rust/` under `rustc --print sysroot` holds them. A musl
   binary also links musl libc: `licenses/musl/COPYRIGHT` is the `COPYRIGHT` of
-  the musl release the toolchain ships, the version `strings` finds in
-  `lib/rustlib/<target>/lib/self-contained/libc.a` under the sysroot. Each file
-  is kept byte for byte. A change of the pinned toolchain compares them with the
-  new toolchain's, and replaces any that differs in the same commit.
+  each musl release `licenses/musl/RELEASES` lists, one per line. Each
+  musllinux wheel job reads the release the toolchain links from
+  `lib/rustlib/<target>/lib/self-contained/libc.a` under the sysroot, and fails
+  where `RELEASES` does not list it. Each file is kept byte for byte. A change
+  of the pinned toolchain compares them with the new toolchain's, and replaces
+  any that differs in the same commit; a new musl release whose `COPYRIGHT` is
+  the same joins `RELEASES`.
 
 The hooks leave `THIRD-PARTY-NOTICES.txt` and `licenses/` as written: the
 top-level `exclude` of `.pre-commit-config.yaml` skips them.
