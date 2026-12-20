@@ -151,8 +151,9 @@ pub enum LinkSkillsError {
 /// # Errors
 ///
 /// Returns [`InstallSkillsError::PrepareDirectory`] when a skills directory
-/// cannot be created or resolved, [`InstallSkillsError::WriteSkill`] when a
-/// skill cannot be written, and the error of `placed`.
+/// cannot be created or resolved or a source skill is a symlink,
+/// [`InstallSkillsError::WriteSkill`] when a skill cannot be written, and the
+/// error of `placed`.
 pub fn install<E>(
     root: Root<'_>,
     mut placed: impl FnMut(InstalledSkill) -> Result<(), E>,
@@ -163,6 +164,11 @@ where
     let mut skills: Vec<&Dir<'_>> = SKILLS.dirs().collect();
     // A packaged binary need not have a development checkout.
     let source = Path::new(SOURCE_DIR).canonicalize().ok();
+    if let Some(source) = &source {
+        source_skills(source)
+            .map_err(PrepareError::from)
+            .map_err(InstallSkillsError::PrepareDirectory)?;
+    }
     let names = skills.iter().map(|skill| skill.path());
     let targets = prepare_targets(root, source.as_deref(), names)
         .map_err(InstallSkillsError::PrepareDirectory)?;
@@ -204,11 +210,11 @@ pub fn link<E>(
 where
     E: From<LinkSkillsError>,
 {
-    let skills = checkout_skills(checkout).map_err(LinkSkillsError::ReadSource)?;
-    let source = skills.first().and_then(|(_, path)| path.parent());
+    let source = checkout_source(checkout).map_err(LinkSkillsError::ReadSource)?;
+    let skills = source_skills(&source).map_err(LinkSkillsError::ReadSource)?;
     let names = skills.iter().map(|(name, _)| Path::new(name));
     let targets =
-        prepare_targets(root, source, names).map_err(LinkSkillsError::PrepareDirectory)?;
+        prepare_targets(root, Some(&source), names).map_err(LinkSkillsError::PrepareDirectory)?;
     for target in &targets {
         for (name, skill) in &skills {
             let path = target.join(name);
@@ -227,20 +233,28 @@ where
     Ok(())
 }
 
-/// Returns the name and canonical path of each skill folder of the git
-/// checkout `checkout`, in name order.
-fn checkout_skills(checkout: &Path) -> Result<Vec<(String, PathBuf)>, PathError> {
+/// Returns the canonical skills folder of the git checkout.
+fn checkout_source(checkout: &Path) -> Result<PathBuf, PathError> {
     // A source archive unpacked into an installer's cache holds the skills
     // folder too, and a link into it breaks once the cache is cleaned.
     let git = checkout.join(CHECKOUT_GIT);
     fs::symlink_metadata(&git).with_path(&git)?;
     let source = checkout.join(CHECKOUT_SKILLS);
-    let source = fs::canonicalize(&source).with_path(&source)?;
+    fs::canonicalize(&source).with_path(&source)
+}
+
+/// List the source skills in name order before either install mode writes
+/// anything. A link could point to the only copy in an agent's directory.
+fn source_skills(source: &Path) -> Result<Vec<(String, PathBuf)>, PathError> {
     let mut skills = Vec::new();
-    for entry in fs::read_dir(&source).with_path(&source)? {
-        let entry = entry.with_path(&source)?;
+    for entry in fs::read_dir(source).with_path(source)? {
+        let entry = entry.with_path(source)?;
         let path = entry.path();
-        if path.is_dir() {
+        let kind = entry.file_type().with_path(&path)?;
+        if kind.is_symlink() {
+            return Err(io::Error::other("the source skill is a symbolic link")).with_path(&path);
+        }
+        if kind.is_dir() {
             skills.push((entry.file_name().to_string_lossy().into_owned(), path));
         }
     }
