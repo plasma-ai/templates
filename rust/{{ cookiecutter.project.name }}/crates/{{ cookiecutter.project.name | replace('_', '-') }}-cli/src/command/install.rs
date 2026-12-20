@@ -1,5 +1,6 @@
 //! The `install` command.
 
+use std::ffi::OsStr;
 use std::path::Path;
 
 use clap::Args;
@@ -20,6 +21,9 @@ use crate::output::Output;
 #[derive(Debug, Args)]
 pub(crate) struct InstallArgs {
     /// Install into the current directory instead of the home directory
+    ///
+    /// Refuses tracked symlinks along the way, except when one agent's
+    /// skills directory points to the other's.
     #[arg(long)]
     project: bool,
     /// Link the skill of the development clone instead of copying it
@@ -39,14 +43,20 @@ pub(crate) fn run(
     config: &Config,
 ) -> Result<CommandOutcome, CommandError> {
     let root = if args.project {
-        Root::Project(Path::new("."))
+        Root::Project {
+            path: Path::new("."),
+            pwd: config.pwd.as_deref(),
+            git_vars: &config.git_vars,
+            git_ceilings: &config.git_ceilings,
+        }
     } else {
         let home = config.home.as_deref();
         Root::Home(home.ok_or(CommandError::NoHomeDirectory)?)
     };
     let mut placed = |verb: &str, skill: InstalledSkill| -> Result<(), CommandError> {
-        let path = skill.path.display();
-        output.status(&format!("{verb} {} -> {path}.", skill.name))?;
+        let name = display(OsStr::new(&skill.name));
+        let path = display(skill.path.as_os_str());
+        output.status(&format!("{verb} {name} -> {path}."))?;
         Ok(())
     };
     if args.link {
@@ -57,4 +67,21 @@ pub(crate) fn run(
         skill::install(root, |skill| placed("Installed", skill))?;
     }
     Ok(CommandOutcome::Success)
+}
+
+/// Keep ordinary paths readable, but quote names that could alter a
+/// terminal line or lose bytes when printed.
+fn display(name: &OsStr) -> String {
+    if let Some(text) = name.to_str()
+        && !text.chars().any(|ch| {
+            ch.is_control()
+                || matches!(
+                    ch,
+                    '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}'
+                )
+        })
+    {
+        return text.to_owned();
+    }
+    format!("{name:?}")
 }

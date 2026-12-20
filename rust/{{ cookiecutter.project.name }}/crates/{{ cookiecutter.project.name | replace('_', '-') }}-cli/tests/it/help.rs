@@ -38,6 +38,8 @@ fn help_describes_every_command_and_option() -> TestResult {
           --project
               Install into the current directory instead of the home directory
 
+              Refuses tracked symlinks along the way, except when one agent's skills directory points to the other's.
+
           --link
               Link the skill of the development clone instead of copying it
 

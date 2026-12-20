@@ -3,6 +3,7 @@
 use std::env;
 use std::fmt;
 use std::fs;
+use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::process::ExitStatus;
@@ -46,6 +47,21 @@ impl Sandbox {
     /// Returns the directory the binary runs in.
     pub(crate) fn work(&self) -> PathBuf {
         self.root.join("work")
+    }
+
+    /// Runs git in `folder` without the caller's repository or user settings.
+    pub(crate) fn git(&self, folder: &Path, args: &[&str]) -> TestResult {
+        let mut command = Command::new("git");
+        command
+            .args(args)
+            .current_dir(folder)
+            .stdin(Stdio::null())
+            .env_clear()
+            .env("HOME", self.home())
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        let output = self.observe(command)?;
+        assert!(output.status.success(), "git {args:?}: {output}");
+        Ok(())
     }
 
     /// Builds the command that runs the binary with `args`.

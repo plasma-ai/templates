@@ -159,3 +159,164 @@ fn a_failure_after_a_copy_names_the_copy() -> TestResult {
     assert!(skill.is_file(), "{} should exist", skill.display());
     Ok(())
 }
+
+/// A tracked link at either level must stop both modes before a write,
+/// even when the caller names another git index.
+#[test]
+fn project_install_refuses_tracked_links_before_writing() -> TestResult {
+    for name in [".claude", ".agents", ".claude/skills", ".agents/skills"] {
+        let sandbox = Sandbox::new()?;
+        let work = sandbox.work();
+        sandbox.git(&work, &["init", "-q"])?;
+        let link = work.join(name);
+        fs::create_dir_all(link.parent().unwrap())?;
+        unix::fs::symlink(sandbox.home(), &link)?;
+        sandbox.git(&work, &["add", "--", name])?;
+        for linking in [false, true] {
+            let mut run = sandbox.command(&["install", "--project"]);
+            run.env("GIT_INDEX_FILE", sandbox.home().join("other-index"));
+            if linking {
+                run.arg("--link");
+            }
+            let output = sandbox.observe(run)?;
+            assert_eq!(output.status.code(), Some(2), "{name}: {output}");
+            assert!(output.stderr.contains("tracked symlink"), "{output}");
+            assert_eq!(fs::read_dir(sandbox.home())?.count(), 0);
+            assert!(!work.join(".claude/skills/{{ cookiecutter.project.name }}").exists());
+            assert!(!work.join(".agents/skills/{{ cookiecutter.project.name }}").exists());
+            if name.starts_with(".agents") {
+                assert!(!work.join(".claude").exists());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// The shell knows the route into the project. A stale `PWD` naming a
+/// different folder must not prevent an install.
+#[test]
+fn project_install_checks_the_route_named_by_pwd() -> TestResult {
+    let sandbox = Sandbox::new()?;
+    let work = sandbox.work();
+    sandbox.git(&work, &["init", "-q"])?;
+    let link = work.join("alias\n\u{1b}\u{202e}");
+    unix::fs::symlink(sandbox.home(), &link)?;
+    sandbox.git(&work, &["add", "--", "."])?;
+    let mut run = sandbox.command(&["install", "--project"]);
+    run.current_dir(sandbox.home()).env("PWD", &link);
+    let output = sandbox.observe(run)?;
+    assert_eq!(output.status.code(), Some(2), "{output}");
+    assert!(output.stderr.contains(r"alias\n\u{1b}\u{202e}"), "{output}");
+    assert_eq!(fs::read_dir(sandbox.home())?.count(), 0);
+    let mut run = sandbox.command(&["install", "--project"]);
+    run.env("PWD", &link);
+    let output = sandbox.observe(run)?;
+    assert!(output.status.success(), "{output}");
+    assert!(work.join(".claude/skills/{{ cookiecutter.project.name }}/SKILL.md").is_file());
+    Ok(())
+}
+
+/// The two agents can share an existing or future folder, even a user's
+/// symlink. Two tracked links pointing outside the project cannot vouch
+/// for each other.
+#[test]
+fn project_install_checks_the_other_end_of_a_shared_skills_link() -> TestResult {
+    for other in ["absent", "folder", "untracked", "tracked"] {
+        let sandbox = Sandbox::new()?;
+        let work = sandbox.work();
+        sandbox.git(&work, &["init", "-q"])?;
+        fs::create_dir(work.join(".claude"))?;
+        unix::fs::symlink("../.agents/skills", work.join(".claude/skills"))?;
+        sandbox.git(&work, &["add", "--", ".claude/skills"])?;
+        let shared = work.join(".agents/skills");
+        match other {
+            "folder" => fs::create_dir_all(&shared)?,
+            "untracked" | "tracked" => {
+                fs::create_dir(work.join(".agents"))?;
+                unix::fs::symlink(sandbox.home().join("shared"), &shared)?;
+                if other == "tracked" {
+                    sandbox.git(&work, &["add", "--", ".agents/skills"])?;
+                }
+            }
+            _ => {}
+        }
+        let output = sandbox.run(&["install", "--project", "--link"])?;
+        if other == "tracked" {
+            assert_eq!(output.status.code(), Some(2), "{output}");
+            assert!(!sandbox.home().join("shared").exists());
+        } else {
+            assert!(output.status.success(), "{other}: {output}");
+            assert_eq!(output.stderr.lines().count(), 1, "{output}");
+            let skill = shared.join("{{ cookiecutter.project.name }}");
+            assert!(skill.is_symlink() && skill.join("SKILL.md").is_file());
+        }
+    }
+    Ok(())
+}
+
+/// A link outside a repository needs no git. Inside one, a missing git or
+/// an index belonging to a different work tree must stop the install.
+#[test]
+fn project_install_requires_a_reliable_index_in_a_repository() -> TestResult {
+    for repository in ["none", "missing git", "wrong work tree", "ordinary"] {
+        let sandbox = Sandbox::new()?;
+        let work = sandbox.work();
+        if repository != "none" {
+            sandbox.git(&work, &["init", "-q"])?;
+        }
+        if repository == "wrong work tree" {
+            sandbox.git(&work, &["config", "core.worktree", "../../home"])?;
+        }
+        unix::fs::symlink(sandbox.home(), work.join(".agents"))?;
+        let mut run = sandbox.command(&["install", "--project"]);
+        if matches!(repository, "none" | "missing git") {
+            run.env("PATH", sandbox.home());
+        }
+        let output = sandbox.observe(run)?;
+        if matches!(repository, "none" | "ordinary") {
+            assert!(output.status.success(), "{repository}: {output}");
+            assert!(sandbox.home().join("skills/{{ cookiecutter.project.name }}/SKILL.md").is_file());
+        } else {
+            assert_eq!(output.status.code(), Some(2), "{repository}: {output}");
+            assert!(!work.join(".claude").exists());
+            assert_eq!(fs::read_dir(sandbox.home())?.count(), 0);
+        }
+    }
+    Ok(())
+}
+
+/// Resolve both destinations first, so a loop in the second leaves the
+/// first untouched.
+#[test]
+fn an_unresolvable_second_destination_leaves_the_first_untouched() -> TestResult {
+    let sandbox = Sandbox::new()?;
+    let work = sandbox.work();
+    unix::fs::symlink(".agents", work.join(".agents"))?;
+    let output = sandbox.run(&["install", "--project"])?;
+    assert_eq!(output.status.code(), Some(2), "{output}");
+    assert!(!work.join(".claude").exists());
+    Ok(())
+}
+
+/// A nested repository cannot hide an outer index, but git's explicit
+/// discovery ceiling excludes the folder it names.
+#[test]
+fn project_install_checks_enclosing_indexes_up_to_the_git_ceiling() -> TestResult {
+    let sandbox = Sandbox::new()?;
+    let work = sandbox.work();
+    let agent = work.join(".agents");
+    fs::create_dir(&agent)?;
+    unix::fs::symlink(sandbox.home(), agent.join("skills"))?;
+    sandbox.git(&work, &["init", "-q"])?;
+    sandbox.git(&work, &["add", "--", ".agents/skills"])?;
+    sandbox.git(&agent, &["init", "-q"])?;
+    let refused = sandbox.run(&["install", "--project"])?;
+    assert_eq!(refused.status.code(), Some(2), "{refused}");
+    assert_eq!(fs::read_dir(sandbox.home())?.count(), 0);
+    let mut run = sandbox.command(&["install", "--project"]);
+    run.env("GIT_CEILING_DIRECTORIES", &work);
+    let allowed = sandbox.observe(run)?;
+    assert!(allowed.status.success(), "{allowed}");
+    assert!(sandbox.home().join("{{ cookiecutter.project.name }}/SKILL.md").is_file());
+    Ok(())
+}

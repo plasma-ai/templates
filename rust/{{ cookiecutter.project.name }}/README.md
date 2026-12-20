@@ -64,6 +64,13 @@ project only):
 {{ cookiecutter.project.name }} install
 ```
 
+With `--project`, the installer checks both destinations before writing. It
+follows untracked symlinks. It refuses tracked symlinks except when one agent's
+skills folder points to the other's. If git cannot check a link in a repository,
+the install stops. The check includes the path into the project when the shell
+supplies it in `PWD`. A home install follows links even in a dotfiles
+repository.
+
 After upgrading the package, re-run the install command to refresh the copied
 skill.
 

@@ -253,7 +253,7 @@ jobs:
       - name: Smoke-test installed wheel on musl
         if: matrix.manylinux == 'musllinux_1_2'
         run: |
-          docker run --rm --volume "$PWD/dist:/dist" python:{{ cookiecutter.default_python }}-alpine sh -ec '
+          docker run --rm --volume "$PWD/dist:/dist" public.ecr.aws/docker/library/python:{{ cookiecutter.default_python }}-alpine sh -ec '
             pip install /dist/*.whl
             {{ cookiecutter.project.name }} --version
             cd "$(mktemp -d)"

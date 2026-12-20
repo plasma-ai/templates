@@ -1,5 +1,6 @@
 //! The agent skills bundled with the binary, and their installation.
 
+use std::ffi::OsString;
 use std::fs;
 use std::fs::Permissions;
 use std::io;
@@ -16,6 +17,10 @@ use include_dir::include_dir;
 
 use crate::path_error::IoResultExt as _;
 use crate::path_error::PathError;
+
+mod project;
+
+pub use project::PrepareError;
 
 /// The skills folder of the repository, embedded at build time.
 static SKILLS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../{{ cookiecutter.project.name }}/skills");
@@ -71,14 +76,23 @@ pub enum Root<'a> {
     Home(&'a Path),
     /// A project, whose copy every user of the checkout reads, so the folders
     /// made here take the mode a package installs a folder with.
-    Project(&'a Path),
+    Project {
+        /// The directory to install into.
+        path: &'a Path,
+        /// The shell's logical working directory, if set.
+        pwd: Option<&'a Path>,
+        /// Inherited git variables to drop when looking up the project's index.
+        git_vars: &'a [OsString],
+        /// Directories at which to stop looking for a repository.
+        git_ceilings: &'a [PathBuf],
+    },
 }
 
 impl<'a> Root<'a> {
     /// Returns the folder itself.
     fn path(self) -> &'a Path {
         match self {
-            Self::Home(path) | Self::Project(path) => path,
+            Self::Home(path) | Self::Project { path, .. } => path,
         }
     }
 }
@@ -88,7 +102,7 @@ impl<'a> Root<'a> {
 pub enum InstallSkillsError {
     /// An agent's skills directory could not be created or resolved.
     #[error("cannot prepare the skills directory")]
-    PrepareDirectory(#[source] PathError),
+    PrepareDirectory(#[source] PrepareError),
     /// A skill could not be written into an agent's skills directory.
     #[error("cannot write skill {name:?}")]
     WriteSkill {
@@ -108,7 +122,7 @@ pub enum LinkSkillsError {
     ReadSource(#[source] PathError),
     /// An agent's skills directory could not be created or resolved.
     #[error("cannot prepare the skills directory")]
-    PrepareDirectory(#[source] PathError),
+    PrepareDirectory(#[source] PrepareError),
     /// A skill could not be linked into an agent's skills directory.
     #[error("cannot link skill {name:?}")]
     LinkSkill {
@@ -122,6 +136,10 @@ pub enum LinkSkillsError {
 /// Installs every bundled skill for Claude Code and Codex under `root`, and
 /// hands each skill to `placed` as soon as it is written: every skill into one
 /// agent's directory, then the next.
+///
+/// A project install refuses tracked symlinks on the way to either agent,
+/// except for a link between their skills directories. A home install
+/// follows the user's links, including those in a dotfiles repository.
 ///
 /// Each skill replaces whatever its directory held before. An agent's skills
 /// directory is made where the links on its path lead, so a link to a folder
@@ -159,7 +177,7 @@ where
 
 /// Links every skill folder of the git checkout `checkout` for Claude Code and
 /// Codex under `root`, and hands each link to `placed` as soon as it is made,
-/// as [`install`] hands each skill.
+/// as [`install`] hands each skill. The same project link checks apply.
 ///
 /// Each link replaces whatever its place held before, so an edit to a skill in
 /// the checkout applies with no further install. Agent directories that
@@ -222,18 +240,29 @@ fn checkout_skills(checkout: &Path) -> Result<Vec<(String, PathBuf)>, PathError>
     Ok(skills)
 }
 
-/// Creates the skills directory of each agent under `root`, where the links on
-/// its path lead, and returns their canonical paths, each once.
-fn prepare_targets(root: Root<'_>) -> Result<Vec<PathBuf>, PathError> {
+/// Checks and resolves both destinations before creating either one. A link
+/// to a folder not made yet must create its target, and an error in the
+/// second path's resolution must leave the first untouched.
+fn prepare_targets(root: Root<'_>) -> Result<Vec<PathBuf>, PrepareError> {
+    if let Root::Project {
+        path,
+        pwd,
+        git_vars,
+        git_ceilings,
+    } = root
+    {
+        project::check(path, pwd, git_vars, git_ceilings)?;
+    }
+    let resolved = AGENT_DIRS
+        .iter()
+        .map(|dir| resolve(&root.path().join(dir)))
+        .collect::<Result<Vec<_>, _>>()?;
     let mut targets = Vec::new();
-    for dir in AGENT_DIRS {
-        // `create_dir_all` takes a link to a folder not made yet for a file in
-        // its way, so the links are followed first.
-        let path = resolve(&root.path().join(dir))?;
+    for path in resolved {
         // A folder already there keeps its own mode.
         let made: Vec<&Path> = match root {
             Root::Home(_) => Vec::new(),
-            Root::Project(_) => path
+            Root::Project { .. } => path
                 .ancestors()
                 .take_while(|folder| fs::symlink_metadata(folder).is_err())
                 .collect(),
