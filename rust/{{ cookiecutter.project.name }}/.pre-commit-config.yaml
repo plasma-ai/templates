@@ -69,4 +69,4 @@ repos:
         pass_filenames: false
 
 # the hooks leave the generated notices and the license texts as written
-exclude: ^(licenses/|THIRD-PARTY-NOTICES\.txt$)
+exclude: ^(toolchain-licenses/|THIRD-PARTY-NOTICES\.txt$)

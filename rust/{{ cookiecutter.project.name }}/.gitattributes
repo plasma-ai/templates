@@ -29,4 +29,4 @@
 # Vendored files
 # ==============
 # license texts, as their sources ship them
-licenses/** linguist-vendored
+toolchain-licenses/** linguist-vendored

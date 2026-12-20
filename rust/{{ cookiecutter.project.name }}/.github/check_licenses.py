@@ -11,10 +11,10 @@ from pathlib import Path
 # An explicit license-files list disables maturin's search for root licenses.
 required = {
     'THIRD-PARTY-NOTICES.txt',
-    'licenses/compiler-builtins/LICENSE.txt',
-    'licenses/compiler-builtins/libm/LICENSE.txt',
-    'licenses/musl/COPYRIGHT',
-    'licenses/rust/COPYRIGHT-library.html',
+    'toolchain-licenses/compiler-builtins/LICENSE.txt',
+    'toolchain-licenses/compiler-builtins/libm/LICENSE.txt',
+    'toolchain-licenses/musl/COPYRIGHT',
+    'toolchain-licenses/rust/COPYRIGHT-library.html',
 }
 for path in Path().iterdir():
     if (

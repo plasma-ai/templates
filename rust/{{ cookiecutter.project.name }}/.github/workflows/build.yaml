@@ -52,9 +52,9 @@ jobs:
           sysroot=$(rustc --print sysroot)
           builtins="$sysroot/lib/rustlib/src/rust/library/compiler-builtins"
           stale=""
-          cmp -s licenses/rust/COPYRIGHT-library.html "$sysroot/share/doc/rust/COPYRIGHT-library.html" || stale="$stale licenses/rust/COPYRIGHT-library.html"
-          cmp -s licenses/compiler-builtins/LICENSE.txt "$builtins/LICENSE.txt" || stale="$stale licenses/compiler-builtins/LICENSE.txt"
-          cmp -s licenses/compiler-builtins/libm/LICENSE.txt "$builtins/libm/LICENSE.txt" || stale="$stale licenses/compiler-builtins/libm/LICENSE.txt"
+          cmp -s toolchain-licenses/rust/COPYRIGHT-library.html "$sysroot/share/doc/rust/COPYRIGHT-library.html" || stale="$stale toolchain-licenses/rust/COPYRIGHT-library.html"
+          cmp -s toolchain-licenses/compiler-builtins/LICENSE.txt "$builtins/LICENSE.txt" || stale="$stale toolchain-licenses/compiler-builtins/LICENSE.txt"
+          cmp -s toolchain-licenses/compiler-builtins/libm/LICENSE.txt "$builtins/libm/LICENSE.txt" || stale="$stale toolchain-licenses/compiler-builtins/libm/LICENSE.txt"
           if [[ -n "$stale" ]]; then
             echo "::error::these differ from the pinned toolchain's, so copy them from it (AGENTS.md):$stale"
             exit 1
@@ -192,11 +192,11 @@ jobs:
             echo "::error::cannot read one musl release from $libc, found: ${release:-none}"
             exit 1
           fi
-          if ! grep -q -x -F "$release" licenses/musl/RELEASES; then
-            echo "::error::the toolchain links musl $release, which licenses/musl/RELEASES does not list: put that release's COPYRIGHT in licenses/musl/ and list it (AGENTS.md)"
+          if ! grep -q -x -F "$release" toolchain-licenses/musl/RELEASES; then
+            echo "::error::the toolchain links musl $release, which toolchain-licenses/musl/RELEASES does not list: put that release's COPYRIGHT in toolchain-licenses/musl/ and list it (AGENTS.md)"
             exit 1
           fi
-          echo "The toolchain links musl $release, whose COPYRIGHT licenses/musl/ holds"
+          echo "The toolchain links musl $release, whose COPYRIGHT toolchain-licenses/musl/ holds"
       - name: Smoke-test installed wheel
         if: matrix.manylinux != 'musllinux_1_2'
         run: |

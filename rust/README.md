@@ -10,7 +10,8 @@ binary wheel.
 - [Cruft](https://cruft.github.io/cruft/)
 - Git
 - [cargo-about](https://github.com/EmbarkStudios/cargo-about), at the version
-  the template's build workflow pins
+  the template's build workflow pins. Install it separately with
+  `cargo install --locked --features cli cargo-about@<version>`.
 
 Rendering the template runs `cargo fmt`, so `cruft create`, `cruft update` and
 `cruft diff` all need cargo and the toolchain the context pins. `init.sh` writes
@@ -31,7 +32,7 @@ and copies the standard library's notice from the pinned toolchain.
 │   └── <tool>-core/       Domain library, with the skill installer
 ├── docs/                  Sphinx documentation
 ├── examples/              Example projects
-├── licenses/              Notices of the toolchain code the binary links
+├── toolchain-licenses/    Notices of the toolchain code the binary links
 ├── <tool>/
 │   └── skills/            Skill definitions, embedded in the binary
 │       └── <tool>/
@@ -140,8 +141,9 @@ template changes before scaffolding.
 ## Cruft
 
 Lint warns when the upstream Rust template changes. Apply updates in a separate
-change and review the generated diff. An invalid pin or an unresolved `.rej`
-file fails the check.
+change and review the generated diff. The pin must name a full commit ID and a
+template folder with a `cookiecutter.json` at both the pinned commit and the
+current tip. An invalid pin or an unresolved `.rej` file fails the check.
 
 ```bash
 uv sync --inexact --group lint
@@ -154,15 +156,21 @@ If the project pins Rust below 1.90.0, pass
 substituting the exact release you want. The template checks the pin before
 rendering.
 
+If your project already ships toolchain notices in a different folder, keep the
+build checks, license list and cache keys aligned with that folder when
+resolving the update.
+
 When upgrading a project that has no license notices yet, `cruft update` adds
 the configuration but skips the setup that `init.sh` runs for new projects.
 Before building a distribution, follow these steps in the updated checkout.
 
-1. Install the version of cargo-about pinned in `.github/workflows/build.yaml`.
+1. Install the version of cargo-about pinned in `.github/workflows/build.yaml`
+   as shown in [Prerequisites](#prerequisites).
 2. Use the commands in `AGENTS.md` to generate `THIRD-PARTY-NOTICES.txt` from
-   `Cargo.lock` and copy the toolchain notices into `licenses/`. Commit both the
-   generated file and the new `licenses/rust/COPYRIGHT-library.html`.
+   `Cargo.lock` and copy the toolchain notices into `toolchain-licenses/`.
+   Commit both the generated file and
+   `toolchain-licenses/rust/COPYRIGHT-library.html`.
 3. Include the project's own license files in `pyproject.toml` under
-   `[project].license-files`. The explicit list disables maturin's automatic
-   search for files such as `LICENSE`. Check for merge conflicts if the project
-   already had a list.
+   `[project].license-files` and `[tool.uv].cache-keys`. The explicit list
+   disables maturin's automatic search for files such as `LICENSE`. Check for
+   merge conflicts if the project already had a list.

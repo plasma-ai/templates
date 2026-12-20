@@ -182,7 +182,7 @@ if [[ -f "$STAGING/$SCAFFOLD/about.toml" ]]; then
         exit 1
     fi
     if [[ "$(cargo about --version 2>/dev/null)" != "cargo-about $ABOUT" ]]; then
-        echo "Error: cargo-about $ABOUT is required (cargo install --locked cargo-about@$ABOUT)" >&2
+        echo "Error: cargo-about $ABOUT is required (cargo install --locked --features cli cargo-about@$ABOUT)" >&2
         exit 1
     fi
 fi
@@ -219,8 +219,8 @@ fi
 # copy the standard library's notice from the pinned toolchain -- it changes
 # with each release, so a template cannot ship it
 if [[ -f rust-toolchain.toml ]]; then
-    mkdir -p licenses/rust
-    cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" licenses/rust/
+    mkdir -p toolchain-licenses/rust
+    cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" toolchain-licenses/rust/
 fi
 
 # initialize git on the context's default branch
