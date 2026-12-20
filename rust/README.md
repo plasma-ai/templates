@@ -139,7 +139,9 @@ template changes before scaffolding.
 
 ## Cruft
 
-Check for upstream template changes:
+Lint warns when the upstream Rust template changes. Apply updates in a separate
+change and review the generated diff. An invalid pin or an unresolved `.rej`
+file fails the check.
 
 ```bash
 uv sync --inexact --group lint
