@@ -192,6 +192,36 @@ fn project_install_refuses_tracked_links_before_writing() -> TestResult {
     Ok(())
 }
 
+/// An untracked alias can lead through a link the repository controls.
+#[test]
+fn project_install_checks_links_reached_through_an_alias() -> TestResult {
+    for alias in [".agents", ".agents/skills", "project"] {
+        let sandbox = Sandbox::new()?;
+        let work = sandbox.work();
+        sandbox.git(&work, &["init", "-q"])?;
+        unix::fs::symlink(sandbox.home(), work.join("tracked"))?;
+        sandbox.git(&work, &["add", "--", "tracked"])?;
+        let link = work.join(alias);
+        fs::create_dir_all(link.parent().unwrap())?;
+        unix::fs::symlink(work.join("tracked"), &link)?;
+        for linking in [false, true] {
+            let mut run = sandbox.command(&["install", "--project"]);
+            if alias == "project" {
+                run.current_dir(sandbox.home()).env("PWD", &link);
+            }
+            if linking {
+                run.arg("--link");
+            }
+            let output = sandbox.observe(run)?;
+            assert_eq!(output.status.code(), Some(2), "{alias}: {output}");
+            assert!(output.stderr.contains("tracked symlink"), "{output}");
+            assert_eq!(fs::read_dir(sandbox.home())?.count(), 0);
+            assert!(!work.join(".claude").exists());
+        }
+    }
+    Ok(())
+}
+
 /// The shell knows the route into the project. A stale `PWD` naming a
 /// different folder must not prevent an install.
 #[test]

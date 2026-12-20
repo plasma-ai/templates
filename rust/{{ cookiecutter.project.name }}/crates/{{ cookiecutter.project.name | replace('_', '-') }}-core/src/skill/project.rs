@@ -16,8 +16,8 @@ use std::process::Command;
 use std::process::ExitStatus;
 use std::process::Stdio;
 
-use super::AGENT_DIRS;
 use super::CHECKOUT_GIT;
+use super::Destination;
 use super::resolve;
 use crate::path_error::IoResultExt as _;
 use crate::path_error::PathError;
@@ -62,6 +62,7 @@ pub(super) fn check(
     pwd: Option<&Path>,
     git_vars: &[OsString],
     git_ceilings: &[PathBuf],
+    destinations: &[Destination; 2],
 ) -> Result<(), PrepareError> {
     let mut indexes = Indexes {
         git_vars,
@@ -69,17 +70,15 @@ pub(super) fn check(
         links: HashMap::new(),
     };
     if let Some(pwd) = pwd.filter(|pwd| names_project(pwd, root)) {
-        let mut part = PathBuf::new();
-        for component in pwd.components() {
-            part.push(component);
-            indexes.check_link(&part, None)?;
+        for link in resolve(pwd.to_path_buf())?.links {
+            indexes.check_link(&link, None)?;
         }
     }
-    let [claude, codex] = AGENT_DIRS.map(|dir| root.join(dir));
-    for (skills, other) in [(&claude, &codex), (&codex, &claude)] {
-        let agent = skills.parent().expect("a skills folder has an agent");
-        indexes.check_link(agent, None)?;
-        indexes.check_link(skills, Some(other))?;
+    let [claude, codex] = destinations;
+    for (skills, other) in [(claude, codex), (codex, claude)] {
+        for link in &skills.links {
+            indexes.check_link(link, Some((skills, other)))?;
+        }
     }
     Ok(())
 }
@@ -114,39 +113,46 @@ struct Indexes<'a> {
 }
 
 impl Indexes<'_> {
-    fn check_link(&mut self, path: &Path, other: Option<&Path>) -> Result<(), PrepareError> {
-        let metadata = match fs::symlink_metadata(path) {
-            Ok(metadata) if metadata.is_symlink() => metadata,
-            Ok(_) => return Ok(()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-            Err(error) => return Err(error).with_path(path).map_err(Into::into),
-        };
-        if let Some(other) = other
-            && self.shares_skills(path, other)?
+    fn check_link(
+        &mut self,
+        path: &Path,
+        pair: Option<(&Destination, &Destination)>,
+    ) -> Result<(), PrepareError> {
+        let metadata = fs::symlink_metadata(path).with_path(path)?;
+        if !self.tracked(path, &metadata)? {
+            return Ok(());
+        }
+        // The sharing exception applies only to the agent's own skills
+        // link. An intermediate tracked link must still be refused.
+        if let Some((skills, other)) = pair
+            && fs::symlink_metadata(&skills.agent)
+                .is_ok_and(|link| identity(&link) == identity(&metadata))
+            && self.shares_skills(skills, other)?
         {
             return Ok(());
         }
-        if self.tracked(path, &metadata)? {
-            return Err(PrepareError::Tracked(path.to_path_buf()));
-        }
-        Ok(())
+        Err(PrepareError::Tracked(path.to_path_buf()))
     }
 
     /// Two committed links to one external folder do not count as a shared
     /// folder. The other agent's path must be its own, or a user's link.
-    fn shares_skills(&mut self, path: &Path, other: &Path) -> Result<bool, PrepareError> {
-        if let Ok(link) = fs::symlink_metadata(other)
+    fn shares_skills(
+        &mut self,
+        skills: &Destination,
+        other: &Destination,
+    ) -> Result<bool, PrepareError> {
+        if let Ok(link) = fs::symlink_metadata(&other.agent)
             && link.is_symlink()
-            && self.tracked(other, &link)?
+            && self.tracked(&other.agent, &link)?
         {
             return Ok(false);
         }
-        if let (Ok(here), Ok(there)) = (fs::metadata(path), fs::metadata(other)) {
+        if let (Ok(here), Ok(there)) = (fs::metadata(&skills.agent), fs::metadata(&other.agent)) {
             return Ok(identity(&here) == identity(&there));
         }
         // A checkout can omit empty folders. Compare where the install
         // will create them when there are no inodes to compare yet.
-        Ok(resolve(path)? == resolve(other)?)
+        Ok(skills.path == other.path)
     }
 
     /// An enclosing repository can track a link inside a nested checkout.

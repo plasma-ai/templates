@@ -159,8 +159,12 @@ pub fn install<E>(
 where
     E: From<InstallSkillsError>,
 {
-    let targets = prepare_targets(root).map_err(InstallSkillsError::PrepareDirectory)?;
     let mut skills: Vec<&Dir<'_>> = SKILLS.dirs().collect();
+    // A packaged binary need not have a development checkout.
+    let source = Path::new(SOURCE_DIR).canonicalize().ok();
+    let names = skills.iter().map(|skill| skill.path());
+    let targets = prepare_targets(root, source.as_deref(), names)
+        .map_err(InstallSkillsError::PrepareDirectory)?;
     skills.sort_by_key(|skill| skill.path());
     for target in &targets {
         for skill in &skills {
@@ -200,7 +204,10 @@ where
     E: From<LinkSkillsError>,
 {
     let skills = checkout_skills(checkout).map_err(LinkSkillsError::ReadSource)?;
-    let targets = prepare_targets(root).map_err(LinkSkillsError::PrepareDirectory)?;
+    let source = skills.first().and_then(|(_, path)| path.parent());
+    let names = skills.iter().map(|(name, _)| Path::new(name));
+    let targets =
+        prepare_targets(root, source, names).map_err(LinkSkillsError::PrepareDirectory)?;
     for target in &targets {
         for (name, skill) in &skills {
             let path = target.join(name);
@@ -240,10 +247,23 @@ fn checkout_skills(checkout: &Path) -> Result<Vec<(String, PathBuf)>, PathError>
     Ok(skills)
 }
 
+/// The path an agent uses, its destination, and every link in between.
+struct Destination {
+    agent: PathBuf,
+    path: PathBuf,
+    links: Vec<PathBuf>,
+}
+
 /// Checks and resolves both destinations before creating either one. A link
 /// to a folder not made yet must create its target, and an error in the
 /// second path's resolution must leave the first untouched.
-fn prepare_targets(root: Root<'_>) -> Result<Vec<PathBuf>, PrepareError> {
+fn prepare_targets<'a>(
+    root: Root<'_>,
+    source: Option<&Path>,
+    names: impl Iterator<Item = &'a Path>,
+) -> Result<Vec<PathBuf>, PrepareError> {
+    let [claude, codex] = AGENT_DIRS.map(|dir| resolve(root.path().join(dir)));
+    let resolved = [claude?, codex?];
     if let Root::Project {
         path,
         pwd,
@@ -251,14 +271,10 @@ fn prepare_targets(root: Root<'_>) -> Result<Vec<PathBuf>, PrepareError> {
         git_ceilings,
     } = root
     {
-        project::check(path, pwd, git_vars, git_ceilings)?;
+        project::check(path, pwd, git_vars, git_ceilings, &resolved)?;
     }
-    let resolved = AGENT_DIRS
-        .iter()
-        .map(|dir| resolve(&root.path().join(dir)))
-        .collect::<Result<Vec<_>, _>>()?;
     let mut targets = Vec::new();
-    for path in resolved {
+    for Destination { agent, path, .. } in &resolved {
         // A folder already there keeps its own mode.
         let made: Vec<&Path> = match root {
             Root::Home(_) => Vec::new(),
@@ -267,53 +283,85 @@ fn prepare_targets(root: Root<'_>) -> Result<Vec<PathBuf>, PrepareError> {
                 .take_while(|folder| fs::symlink_metadata(folder).is_err())
                 .collect(),
         };
-        fs::create_dir_all(&path).with_path(&path)?;
+        fs::create_dir_all(path).with_path(path)?;
         for folder in made {
             fs::set_permissions(folder, Permissions::from_mode(DIR_MODE)).with_path(folder)?;
         }
-        let target = fs::canonicalize(&path).with_path(&path)?;
+        // The agent must be able to follow the original path, too.
+        let target = fs::canonicalize(agent).with_path(agent)?;
         if !targets.contains(&target) {
             targets.push(target);
+        }
+    }
+    // Replacing one skill must not remove a source tree or the directory
+    // where the other agent expects to find its skills.
+    for name in names {
+        for target in &targets {
+            let path = target.join(name);
+            if source.is_some_and(|source| path.starts_with(source) || source.starts_with(&path)) {
+                return Err(io::Error::other(
+                    "installing here would overwrite the source skills",
+                ))
+                .with_path(&path)
+                .map_err(Into::into);
+            }
+            let links = resolved.iter().flat_map(|dir| &dir.links);
+            if targets
+                .iter()
+                .chain(links)
+                .any(|other| other.starts_with(&path))
+            {
+                return Err(io::Error::other(
+                    "installing here would overwrite an agent's skills directory",
+                ))
+                .with_path(&path)
+                .map_err(Into::into);
+            }
         }
     }
     Ok(targets)
 }
 
-/// Returns `path`, made absolute, with each link on it replaced by its target,
-/// as Python's `os.path.realpath` does.
-///
-/// A part that is not there is kept as it is, with the parts after it, so a
-/// link to a folder not made yet resolves to that folder. After [`MAX_LINKS`]
-/// links, a further link is kept as it is where the system can follow it, and
-/// the system's error for it, such as that of a loop of links, is returned
-/// where it cannot.
-fn resolve(path: &Path) -> Result<PathBuf, PathError> {
-    let mut rest = path::absolute(path).with_path(path)?;
-    let mut links = 0;
+/// Follows every link on the way to an agent, including links reached
+/// through another link. Missing directories can be created at the end.
+fn resolve(agent: PathBuf) -> Result<Destination, PathError> {
+    let mut rest = path::absolute(&agent).with_path(&agent)?;
+    let mut links = Vec::new();
     'walk: loop {
         let mut resolved = PathBuf::new();
         let mut parts = rest.components();
         while let Some(part) = parts.next() {
             if part == Component::ParentDir {
-                // The parts before it hold no link, so this is their parent.
+                // A missing or non-directory component before `..` would
+                // leave the agent unable to reach the resulting directory.
+                let parent = resolved.join("..");
+                fs::metadata(&parent).with_path(&parent)?;
                 resolved.pop();
                 continue;
             }
             resolved.push(part);
-            let target = match fs::read_link(&resolved) {
-                Ok(target) if links < MAX_LINKS => target,
-                Ok(_) => {
-                    fs::metadata(&resolved).with_path(&resolved)?;
-                    continue;
-                }
-                Err(_) => continue,
-            };
-            links += 1;
+            match fs::symlink_metadata(&resolved) {
+                Ok(metadata) if !metadata.is_symlink() => continue,
+                Ok(_) => {}
+                Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error).with_path(&resolved),
+            }
+            if links.len() == MAX_LINKS {
+                // Preserve the system's own error for a loop.
+                fs::metadata(&agent).with_path(&agent)?;
+                return Err(io::Error::other("too many symbolic links")).with_path(&agent);
+            }
+            let target = fs::read_link(&resolved).with_path(&resolved)?;
+            links.push(resolved.clone());
             resolved.pop();
             rest = resolved.join(target).join(parts.as_path());
             continue 'walk;
         }
-        return Ok(resolved);
+        return Ok(Destination {
+            agent,
+            path: resolved,
+            links,
+        });
     }
 }
 

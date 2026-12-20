@@ -140,6 +140,70 @@ fn skills_are_placed_where_the_links_on_an_agent_directory_lead() -> TestResult 
     Ok(())
 }
 
+/// A missing directory or regular file cannot be traversed with `..`.
+/// Installing into the shortened path would replace an unrelated skill.
+#[test]
+fn an_invalid_link_does_not_replace_a_skill_at_a_shorter_path() -> TestResult {
+    for file in [false, true] {
+        let (_guard, root) = temp_root()?;
+        let skill = root.join("shared/{{ cookiecutter.project.name }}");
+        fs::create_dir_all(&skill)?;
+        let marker = skill.join("draft.md");
+        fs::write(&marker, "draft")?;
+        if file {
+            fs::write(root.join("part"), "a file")?;
+        }
+        fs::create_dir(root.join(".agents"))?;
+        unix::fs::symlink("../part/../shared", root.join(".agents/skills"))?;
+        assert!(install(&root).is_err());
+        assert!(link(Path::new(skill::CHECKOUT_DIR), &root).is_err());
+        assert_eq!(fs::read_to_string(marker)?, "draft");
+        assert!(!root.join(".claude").exists());
+    }
+    Ok(())
+}
+
+/// A skill can contain the other destination or the checkout itself.
+/// Use a disposable source tree so a regression cannot damage the clone.
+#[test]
+fn replacing_a_skill_preserves_the_checkout_and_both_destinations() -> TestResult {
+    for destination in ["source", "checkout", "other agent", "other agent link"] {
+        let (_guard, root) = temp_root()?;
+        let tree = root.join("tree");
+        let source = tree.join("{{ cookiecutter.project.name }}/skills");
+        let skill = source.join("{{ cookiecutter.project.name }}");
+        fs::create_dir_all(&skill)?;
+        fs::create_dir(tree.join(".git"))?;
+        fs::write(skill.join("SKILL.md"), "uncommitted edit")?;
+        let first = root.join(".claude/skills/{{ cookiecutter.project.name }}");
+        if destination == "other agent link" {
+            fs::create_dir_all(first.parent().unwrap())?;
+            fs::create_dir(root.join("shared"))?;
+            unix::fs::symlink(root.join("shared"), &first)?;
+        } else {
+            fs::create_dir_all(&first)?;
+        }
+        fs::write(first.join("draft.md"), "draft")?;
+        fs::create_dir(root.join(".agents"))?;
+        let target = match destination {
+            "source" => &source,
+            "checkout" => &tree,
+            _ => &first,
+        };
+        unix::fs::symlink(target, root.join(".agents/skills"))?;
+        if target == &first {
+            assert!(install(&root).is_err());
+        }
+        assert!(link(&tree, &root).is_err(), "{destination}");
+        assert_eq!(
+            fs::read_to_string(skill.join("SKILL.md"))?,
+            "uncommitted edit"
+        );
+        assert_eq!(fs::read_to_string(first.join("draft.md"))?, "draft");
+    }
+    Ok(())
+}
+
 /// Checks that a link replaces an installed copy and points each agent at the
 /// source folder, so an edit there needs no further install.
 #[test]
