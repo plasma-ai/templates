@@ -63,6 +63,7 @@ pub(super) fn check(
     git_vars: &[OsString],
     git_ceilings: &[PathBuf],
     destinations: &[Destination; 2],
+    required: &mut Vec<PathBuf>,
 ) -> Result<(), PrepareError> {
     let mut indexes = Indexes {
         git_vars,
@@ -70,7 +71,7 @@ pub(super) fn check(
         links: HashMap::new(),
     };
     if let Some(pwd) = pwd.filter(|pwd| names_project(pwd, root)) {
-        for link in resolve(pwd.to_path_buf())?.links {
+        for link in resolve(pwd.to_path_buf(), required)?.links {
             indexes.check_link(&link, None)?;
         }
     }

@@ -163,6 +163,34 @@ fn an_invalid_link_does_not_replace_a_skill_at_a_shorter_path() -> TestResult {
     Ok(())
 }
 
+/// A directory traversed before `..` must survive the install. Replacing
+/// it with a link would redirect the agent to the checkout.
+#[test]
+fn replacing_a_skill_preserves_directories_the_other_agent_needs() -> TestResult {
+    for suffix in ["..", "stale/../../../shared"] {
+        let (_guard, root) = temp_root()?;
+        let skill = root.join(".claude/skills/{{ cookiecutter.project.name }}");
+        fs::create_dir_all(skill.join("stale"))?;
+        fs::write(skill.join("draft.md"), "only copy")?;
+        fs::create_dir(root.join(".agents"))?;
+        let target = Path::new("../.claude/skills/{{ cookiecutter.project.name }}").join(suffix);
+        unix::fs::symlink(target, root.join(".agents/skills"))?;
+
+        assert!(matches!(
+            install(&root),
+            Err(InstallSkillsError::PrepareDirectory(_))
+        ));
+        assert!(matches!(
+            link(Path::new(skill::CHECKOUT_DIR), &root),
+            Err(LinkSkillsError::PrepareDirectory(_))
+        ));
+        assert!(skill.join("stale").is_dir());
+        assert_eq!(fs::read(skill.join("draft.md"))?, b"only copy");
+        assert!(!root.join(".claude/shared").exists());
+    }
+    Ok(())
+}
+
 /// The second agent may create the first skill directory under another
 /// spelling before the first skill is placed.
 #[test]
