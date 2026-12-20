@@ -20,10 +20,10 @@ if re.fullmatch(r'\d+\.\d+\.\d+', RUST_TOOLCHAIN) is None:
     sys.exit(
         f'Error: rust_toolchain must be a release like 1.100.0 (got {RUST_TOOLCHAIN!r})'
     )
-# the compiler-builtins license files under licenses/ are those of Rust 1.89.0
-# and later, the first releases whose sources hold the crate
-if tuple(int(part) for part in RUST_TOOLCHAIN.split('.')) < (1, 89, 0):
-    sys.exit(f'Error: rust_toolchain must be 1.89.0 or later (got {RUST_TOOLCHAIN!r})')
+# std::env::home_dir falls back to the account's home for an empty HOME
+# starting with Rust 1.90
+if tuple(int(part) for part in RUST_TOOLCHAIN.split('.')) < (1, 90, 0):
+    sys.exit(f'Error: rust_toolchain must be 1.90.0 or later (got {RUST_TOOLCHAIN!r})')
 # the post-generation hook formats the Rust sources with cargo
 if shutil.which('cargo') is None:
     sys.exit('Error: cargo is required (https://rustup.rs)')

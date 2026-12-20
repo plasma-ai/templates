@@ -160,30 +160,33 @@ if ! command -v python3 &>/dev/null; then
     echo "Error: python3 is required (brew install python)" >&2
     exit 1
 fi
-# a template whose build workflow pins cargo-about needs that version here,
-# or the build job finds the notices it writes below stale; the folder name is
-# the template's literal one
-WORKFLOW="$(dirname "$0")/$TEMPLATE/{{ cookiecutter.project.name }}/.github/workflows/build.yaml"
-ABOUT=""
-if [[ -f "$WORKFLOW" ]]; then
-    ABOUT=$(sed -n 's/^ *tool: cargo-about@//p' "$WORKFLOW")
-fi
-if [[ -n "$ABOUT" && "$(cargo about --version 2>/dev/null)" != "cargo-about $ABOUT" ]]; then
-    echo "Error: cargo-about $ABOUT is required (cargo install --locked cargo-about@$ABOUT)" >&2
-    exit 1
-fi
 
-# create project from template via cruft
-cruft create "https://github.com/$ORG/templates.git" --no-input --directory="$TEMPLATE" -E "$CONTEXT"
+# Cruft fetches the remote template, which can pin a different cargo-about
+# version than the local checkout. Check the rendered workflow before moving
+# the scaffold into place so a failed check leaves the name free for a retry.
+STAGING=$(mktemp -d "$PWD/.cruft.XXXXXXXX")
+trap 'rm -rf -- "$STAGING"' EXIT
+cruft create "https://github.com/$ORG/templates.git" --no-input --directory="$TEMPLATE" \
+    --output-dir "$STAGING" -E "$CONTEXT"
 
 # cookiecutter names the output dir from project.name; rename when the
 # repository name differs (e.g. an import package with underscores)
 # pass the path as argv, not spliced into the program text -- splicing
 # breaks on quotes and backslashes in the path
 SCAFFOLD=$(python3 -c "import json, sys; print(json.load(open(sys.argv[1], encoding='utf-8'))['project']['name'])" "$CONTEXT")
-if [[ "$SCAFFOLD" != "$NAME" ]]; then
-    mv "$SCAFFOLD" "$NAME"
+if [[ -f "$STAGING/$SCAFFOLD/about.toml" ]]; then
+    WORKFLOW="$STAGING/$SCAFFOLD/.github/workflows/build.yaml"
+    ABOUT=$(sed -n 's/^ *tool: cargo-about@//p' "$WORKFLOW")
+    if [[ -z "$ABOUT" ]]; then
+        echo "Error: the build workflow must pin cargo-about" >&2
+        exit 1
+    fi
+    if [[ "$(cargo about --version 2>/dev/null)" != "cargo-about $ABOUT" ]]; then
+        echo "Error: cargo-about $ABOUT is required (cargo install --locked cargo-about@$ABOUT)" >&2
+        exit 1
+    fi
 fi
+mv "$STAGING/$SCAFFOLD" "$NAME"
 
 # default git branch from the context (cookiecutter default: main); the
 # generated CI triggers and badges are branch-specific, so the git setup

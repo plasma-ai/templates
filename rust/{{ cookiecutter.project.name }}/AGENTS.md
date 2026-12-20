@@ -74,15 +74,13 @@ cp "$SYSROOT/lib/rustlib/src/rust/library/compiler-builtins/libm/LICENSE.txt" li
 The Cargo workspace under `crates/` is tested with `cargo-nextest`, and the
 pre-commit hooks run `cargo fmt` and `cargo clippy` on it.
 
-The wheels and the sdist carry the license texts of the code the binary links,
-as the files of `license-files` in `pyproject.toml`. A `license` expression, if
-the project sets one, names the project's own license alone, and a license file
-of its own joins `license-files`: listing files turns off maturin's own search
-for them, so the `build` job fails where a tracked file at the root that the
-search would find, one whose name starts with `LICENSE`, `LICENCE`, `COPYING`,
-`NOTICE` or `AUTHORS`, matches no entry of the list. The `build` job fails an
-sdist, and the `wheels` job a wheel, that holds no file for an entry of the
-list.
+The wheels and the sdist carry the license texts of the code the binary links.
+The `license` expression in `pyproject.toml`, if set, names the project's own
+license. Include the project's license files in `license-files` alongside the
+notices below. An explicit list disables maturin's search for root files whose
+names start with `LICENSE`, `LICENCE`, `COPYING`, `NOTICE` or `AUTHORS`. CI
+checks that the list covers these files and that each archive includes every
+file matched by each entry. A pattern that matches nothing also fails the check.
 
 - **`THIRD-PARTY-NOTICES.txt`** holds the license text of every crate the binary
   links, for each target a wheel or the sdist builds, as `cargo-about` writes it

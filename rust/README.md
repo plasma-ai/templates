@@ -109,7 +109,7 @@ template changes before scaffolding.
    - `default_python` — Python version for `.python-version`, CI, and Read the
      Docs (required)
    - `rust_toolchain` — exact stable Rust release for `rust-toolchain.toml` and
-     `rust-version`, e.g. `1.100.0`, 1.89.0 or later (required)
+     `rust-version`, e.g. `1.100.0`, 1.90.0 or later (required)
    - `project.name` — tool name (binary, skill folder and crate prefix), in
      lowercase letters, digits and underscores, starting with a letter
    - `project.package` — PyPI package name (for install commands and badges)
@@ -146,3 +146,21 @@ uv sync --inexact --group lint
 uv run --no-sync cruft check
 uv run --no-sync cruft update
 ```
+
+If the project pins Rust below 1.90.0, pass
+`--variables-to-update '{"rust_toolchain":"1.100.0"}'` to `cruft update`,
+substituting the exact release you want. The template checks the pin before
+rendering.
+
+When upgrading a project that has no license notices yet, `cruft update` adds
+the configuration but skips the setup that `init.sh` runs for new projects.
+Before building a distribution, follow these steps in the updated checkout.
+
+1. Install the version of cargo-about pinned in `.github/workflows/build.yaml`.
+2. Use the commands in `AGENTS.md` to generate `THIRD-PARTY-NOTICES.txt` from
+   `Cargo.lock` and copy the toolchain notices into `licenses/`. Commit both the
+   generated file and the new `licenses/rust/COPYRIGHT-library.html`.
+3. Include the project's own license files in `pyproject.toml` under
+   `[project].license-files`. The explicit list disables maturin's automatic
+   search for files such as `LICENSE`. Check for merge conflicts if the project
+   already had a list.
