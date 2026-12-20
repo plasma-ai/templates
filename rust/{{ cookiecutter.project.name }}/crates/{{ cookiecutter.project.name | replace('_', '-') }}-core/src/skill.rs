@@ -5,6 +5,7 @@ use std::fs;
 use std::fs::Permissions;
 use std::io;
 use std::os::unix;
+use std::os::unix::fs::MetadataExt as _;
 use std::os::unix::fs::PermissionsExt as _;
 use std::path;
 use std::path::Component;
@@ -298,7 +299,7 @@ fn prepare_targets<'a>(
     for name in names {
         for target in &targets {
             let path = target.join(name);
-            if source.is_some_and(|source| path.starts_with(source) || source.starts_with(&path)) {
+            if source.is_some_and(|source| contains(source, target) || contains(&path, source)) {
                 return Err(io::Error::other(
                     "installing here would overwrite the source skills",
                 ))
@@ -309,7 +310,7 @@ fn prepare_targets<'a>(
             if targets
                 .iter()
                 .chain(links)
-                .any(|other| other.starts_with(&path))
+                .any(|other| contains(&path, other))
             {
                 return Err(io::Error::other(
                     "installing here would overwrite an agent's skills directory",
@@ -320,6 +321,22 @@ fn prepare_targets<'a>(
         }
     }
     Ok(targets)
+}
+
+/// Check the identity of existing entries too. A case-insensitive
+/// filesystem can find the same directory under different spellings.
+/// Never follow the leaf link that the installer itself will replace.
+fn contains(parent: &Path, child: &Path) -> bool {
+    if child.starts_with(parent) {
+        return true;
+    }
+    let Ok(parent) = fs::symlink_metadata(parent) else {
+        return false;
+    };
+    child.ancestors().any(|path| {
+        fs::symlink_metadata(path)
+            .is_ok_and(|entry| (entry.dev(), entry.ino()) == (parent.dev(), parent.ino()))
+    })
 }
 
 /// Follows every link on the way to an agent, including links reached

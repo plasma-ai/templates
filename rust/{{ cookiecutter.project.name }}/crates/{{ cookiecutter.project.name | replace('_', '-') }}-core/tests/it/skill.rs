@@ -163,6 +163,23 @@ fn an_invalid_link_does_not_replace_a_skill_at_a_shorter_path() -> TestResult {
     Ok(())
 }
 
+/// The second agent may create the first skill directory under another
+/// spelling before the first skill is placed.
+#[test]
+fn a_new_destination_cannot_be_inside_the_first_skill() -> TestResult {
+    let (_guard, root) = temp_root()?;
+    fs::create_dir(root.join(".agents"))?;
+    if !root.join(".AGENTS").is_dir() {
+        return Ok(());
+    }
+    let name = "{{ cookiecutter.project.name }}".to_uppercase();
+    let target = root.join(".claude/skills").join(name).join("nested");
+    unix::fs::symlink(&target, root.join(".agents/skills"))?;
+    assert!(install(&root).is_err());
+    assert!(!target.join("{{ cookiecutter.project.name }}/SKILL.md").exists());
+    Ok(())
+}
+
 /// A skill can contain the other destination or the checkout itself.
 /// Use a disposable source tree so a regression cannot damage the clone.
 #[test]
