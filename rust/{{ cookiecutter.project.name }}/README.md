@@ -98,17 +98,19 @@ The tests need cargo-nextest, and the supply-chain checks need cargo-deny and
 cargo-shear. Install each at the version the workflows pin. Reviewing a changed
 snapshot needs cargo-insta, which no workflow installs.
 
-Run `install.sh` in the repository root. With no environment active it creates
-and uses a local `.venv`; with one active (e.g. pyenv) it installs into that
-environment, without recreating it:
+Run `install.sh` with no active virtual environment to sync the project
+environment (`.venv` by default, or `UV_PROJECT_ENVIRONMENT`). With an
+environment active, the script syncs it in place and can remove packages outside
+the requested groups. In a Git checkout it installs the hooks from the same
+environment. Linked worktrees share these hooks.
 
 ```bash
 ./install.sh --groups=lint,docs
 ```
 
 Run `./install.sh --help` for all options. Alternatively, run
-`uv sync --group lint --group docs` and `uv run pre-commit install` to set up
-the environment manually.
+`uv sync --group lint --group docs` and `uv run --no-sync pre-commit install` to
+set up the environment manually.
 
 The install compiles the binary into the environment. After a change under
 `crates/`, re-run it to rebuild the binary, or run the change directly with
