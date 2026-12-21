@@ -38,10 +38,12 @@ fn help_describes_every_command_and_option() -> TestResult {
           --project
               Install into the current directory instead of the home directory
 
+              Refuses tracked symlinks along the way, except when one agent's skills directory points to the other's.
+
           --link
               Link the skill of the development clone instead of copying it
 
-              Edits to the skill then apply without reinstalling. Only a binary built in a development clone can link.
+              Edits to the skill then apply without reinstalling. Only a binary built in a git checkout can link; build it in a development clone, since a git install builds in a checkout its installer may delete.
 
       -h, --help
               Print help (see a summary with '-h')

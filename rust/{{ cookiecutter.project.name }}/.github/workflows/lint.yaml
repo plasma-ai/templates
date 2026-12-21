@@ -41,17 +41,29 @@ jobs:
           key: {% raw %}pre-commit-${{ hashFiles('.pre-commit-config.yaml') }}{% endraw %}
       - name: Run pre-commit
         run: uvx pre-commit run --all-files --show-diff-on-failure --color=always
-      - name: Check that project is up-to-date with template
+      - name: Verify the template pin and report available updates
         run: |
-          template=$(jq -r .template .cruft.json)
-          commit=$(jq -r .commit .cruft.json)
-          directory=$(jq -r .directory .cruft.json)
-          git clone --quiet --filter=blob:none --no-checkout "$template" "$RUNNER_TEMP/template"
-          pinned=$(git -C "$RUNNER_TEMP/template" rev-parse --quiet --verify "$commit:$directory") || true
-          latest=$(git -C "$RUNNER_TEMP/template" rev-parse --quiet --verify "HEAD:$directory") || true
-          if [[ -z "$pinned" || "$pinned" != "$latest" ]]; then
-            echo "::error::the $directory template changed after $commit: run cruft update"
+          template=$(jq -er .template .cruft.json)
+          commit=$(jq -er .commit .cruft.json)
+          directory=$(jq -er '.directory | strings | select(test("\\S"))' .cruft.json)
+          repo="$RUNNER_TEMP/template"
+          git clone --quiet --filter=blob:none --no-checkout -- "$template" "$repo"
+          resolved=$(git -C "$repo" rev-parse --verify --end-of-options "$commit^{commit}")
+          if [[ "$resolved" != "$commit" ]]; then
+            echo "::error file=.cruft.json::Pin the template to a full commit ID."
             exit 1
+          fi
+          pinned=$(git -C "$repo" rev-parse --verify "$commit:$directory")
+          latest=$(git -C "$repo" rev-parse --verify "HEAD:$directory")
+          for tree in "$pinned" "$latest"; do
+            # A regular file has mode 100xxx. Check the tree without fetching the blob.
+            if [[ "$(git -C "$repo" ls-tree "$tree" cookiecutter.json)" != 100* ]]; then
+              echo "::error file=.cruft.json::Both the pin and HEAD must contain $directory/cookiecutter.json."
+              exit 1
+            fi
+          done
+          if [[ "$pinned" != "$latest" ]]; then
+            echo "::warning file=.cruft.json::Updates are available for the $directory template. Run uv run --no-sync cruft update."
           fi
       - name: Reject forbidden file patterns
         run: test -z "$(find . -name "*.rej" -print -quit)" || exit 1
@@ -73,3 +85,28 @@ jobs:
           tool: cargo-deny@0.22.1
       - name: Check Rust advisories
         run: cargo deny --locked check advisories
+  issue:
+    name: issue
+    if: failure() && github.event_name == 'schedule'
+    needs:
+      - advisories
+    runs-on: ubuntu-latest
+    permissions:
+      issues: write
+    steps:
+      - name: Add a failed run of the advisories check to its issue
+        env:
+          GH_TOKEN: {% raw %}${{ github.token }}{% endraw %}
+          GH_REPO: {% raw %}${{ github.repository }}{% endraw %}
+          TITLE: The weekly advisories check failed
+        run: |
+          run="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          number=$(
+            gh issue list --state open --search "in:title \"$TITLE\"" --json number,title \
+              --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty"
+          )
+          if [[ -n "$number" ]]; then
+            gh issue comment "$number" --body "$run"
+          else
+            gh issue create --title "$TITLE" --body "$run"
+          fi

@@ -67,3 +67,6 @@ repos:
         language: system
         files: (\.rs|Cargo\.toml|Cargo\.lock|clippy\.toml)$
         pass_filenames: false
+
+# the hooks leave the generated notices and the license texts as written
+exclude: ^(toolchain-licenses/|THIRD-PARTY-NOTICES\.txt$)

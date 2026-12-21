@@ -53,8 +53,10 @@ pub(crate) enum CommandError {
     /// The skills of the development clone could not be linked.
     #[error(transparent)]
     LinkSkills(#[from] LinkSkillsError),
-    /// The environment names no home directory.
-    #[error("cannot find the home directory, because `HOME` is not set")]
+    /// Neither `HOME` nor the user database names a home directory.
+    #[error(
+        "cannot find the home directory, because neither `HOME` nor the user database names one"
+    )]
     NoHomeDirectory,
 }
 

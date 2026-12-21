@@ -3,6 +3,7 @@
 use std::env;
 use std::fmt;
 use std::fs;
+use std::path::Path;
 use std::path::PathBuf;
 use std::process::Command;
 use std::process::ExitStatus;
@@ -48,6 +49,21 @@ impl Sandbox {
         self.root.join("work")
     }
 
+    /// Runs git in `folder` without the caller's repository or user settings.
+    pub(crate) fn git(&self, folder: &Path, args: &[&str]) -> TestResult {
+        let mut command = Command::new("git");
+        command
+            .args(args)
+            .current_dir(folder)
+            .stdin(Stdio::null())
+            .env_clear()
+            .env("HOME", self.home())
+            .env("GIT_CONFIG_NOSYSTEM", "1");
+        let output = self.observe(command)?;
+        assert!(output.status.success(), "git {args:?}: {output}");
+        Ok(())
+    }
+
     /// Builds the command that runs the binary with `args`.
     ///
     /// The environment holds only `HOME`, `TMPDIR` and a fixed `COLUMNS`, plus
@@ -70,6 +86,29 @@ impl Sandbox {
         for name in ["PATH", "LLVM_PROFILE_FILE"] {
             if let Some(value) = env::var_os(name) {
                 command.env(name, value);
+            }
+        }
+        command
+    }
+
+    /// Builds the command that runs the shell `script` with the binary as
+    /// `$0`, in the folder and the environment of [`Self::command`].
+    ///
+    /// A test of what the process inherits from a shell, such as its umask,
+    /// needs the shell itself.
+    pub(crate) fn shell(&self, script: &str) -> Command {
+        let binary = self.command(&[]);
+        let mut command = Command::new("sh");
+        command
+            .arg("-c")
+            .arg(script)
+            .arg(binary.get_program())
+            .current_dir(self.work())
+            .stdin(Stdio::null())
+            .env_clear();
+        for (variable, value) in binary.get_envs() {
+            if let Some(value) = value {
+                command.env(variable, value);
             }
         }
         command

@@ -20,6 +20,9 @@ if re.fullmatch(r'\d+\.\d+\.\d+', RUST_TOOLCHAIN) is None:
     sys.exit(
         f'Error: rust_toolchain must be a release like 1.100.0 (got {RUST_TOOLCHAIN!r})'
     )
+# Cargo honors CARGO_BUILD_WARNINGS=deny on stable starting with Rust 1.97
+if tuple(int(part) for part in RUST_TOOLCHAIN.split('.')) < (1, 97, 0):
+    sys.exit(f'Error: rust_toolchain must be 1.97.0 or later (got {RUST_TOOLCHAIN!r})')
 # the post-generation hook formats the Rust sources with cargo
 if shutil.which('cargo') is None:
     sys.exit('Error: cargo is required (https://rustup.rs)')

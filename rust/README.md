@@ -9,9 +9,16 @@ binary wheel.
 - [rustup](https://rustup.rs)
 - [Cruft](https://cruft.github.io/cruft/)
 - Git
+- [cargo-about](https://github.com/EmbarkStudios/cargo-about), at the version
+  the template's build workflow pins. Install it separately with
+  `cargo install --locked --features cli cargo-about@<version>`.
 
 Rendering the template runs `cargo fmt`, so `cruft create`, `cruft update` and
-`cruft diff` all need cargo and the toolchain the context pins.
+`cruft diff` all need cargo and the toolchain the context pins. `init.sh` writes
+the project's `Cargo.lock` and, with cargo-about, its `THIRD-PARTY-NOTICES.txt`,
+installs the pinned toolchain's `rust-src` component and copies the standard
+library and compiler-builtins notices. If generation fails, fix the error and
+rerun `init.sh` with the same project name.
 
 ## What You Get
 
@@ -27,6 +34,7 @@ Rendering the template runs `cargo fmt`, so `cruft create`, `cruft update` and
 │   └── <tool>-core/       Domain library, with the skill installer
 ├── docs/                  Sphinx documentation
 ├── examples/              Example projects
+├── toolchain-licenses/    Notices of the toolchain code the binary links
 ├── <tool>/
 │   └── skills/            Skill definitions, embedded in the binary
 │       └── <tool>/
@@ -37,6 +45,8 @@ Rendering the template runs `cargo fmt`, so `cruft create`, `cruft update` and
 ├── .pre-commit-config.yaml
 ├── .python-version
 ├── .readthedocs.yaml
+├── about.hbs              Template of THIRD-PARTY-NOTICES.txt
+├── about.toml             cargo-about configuration
 ├── AGENTS.md
 ├── Cargo.lock
 ├── Cargo.toml
@@ -48,7 +58,8 @@ Rendering the template runs `cargo fmt`, so `cruft create`, `cruft update` and
 ├── pyproject.toml
 ├── README.md
 ├── rust-toolchain.toml
-└── rustfmt.toml
+├── rustfmt.toml
+└── THIRD-PARTY-NOTICES.txt  License texts of the crates the binary links
 ```
 
 ## Codecov
@@ -101,7 +112,7 @@ template changes before scaffolding.
    - `default_python` — Python version for `.python-version`, CI, and Read the
      Docs (required)
    - `rust_toolchain` — exact stable Rust release for `rust-toolchain.toml` and
-     `rust-version`, e.g. `1.100.0` (required)
+     `rust-version`, e.g. `1.100.0`, 1.97.0 or later (required)
    - `project.name` — tool name (binary, skill folder and crate prefix), in
      lowercase letters, digits and underscores, starting with a letter
    - `project.package` — PyPI package name (for install commands and badges)
@@ -131,10 +142,38 @@ template changes before scaffolding.
 
 ## Cruft
 
-Check for upstream template changes:
+Lint warns when the upstream Rust template changes. Apply updates in a separate
+change and review the generated diff. The pin must name a full commit ID and a
+template folder with a `cookiecutter.json` at both the pinned commit and the
+current tip. An invalid pin or an unresolved `.rej` file fails the check.
 
 ```bash
 uv sync --inexact --group lint
 uv run --no-sync cruft check
 uv run --no-sync cruft update
 ```
+
+The build and pre-commit checks use Cargo's warnings setting, which requires
+Rust 1.97.0. If the project pins an older release, pass
+`--variables-to-update '{"rust_toolchain":"1.100.0"}'` to `cruft update`,
+substituting the exact release you want. The template checks the pin before
+rendering.
+
+If your project already ships toolchain notices in a different folder, keep the
+build checks, license list and cache keys aligned with that folder when
+resolving the update.
+
+When upgrading a project that has no license notices yet, `cruft update` adds
+the configuration but skips the setup that `init.sh` runs for new projects.
+Before building a distribution, follow these steps in the updated checkout.
+
+1. Install the version of cargo-about pinned in `.github/workflows/build.yaml`
+   as shown in [Prerequisites](#prerequisites).
+2. Use the commands in `AGENTS.md` to generate `THIRD-PARTY-NOTICES.txt` from
+   `Cargo.lock` and copy the toolchain notices into `toolchain-licenses/`.
+   Commit both the generated file and
+   `toolchain-licenses/rust/COPYRIGHT-library.html`.
+3. Include the project's own license files in `pyproject.toml` under
+   `[project].license-files` and `[tool.uv].cache-keys`. The explicit list
+   disables maturin's automatic search for files such as `LICENSE`. Check for
+   merge conflicts if the project already had a list.

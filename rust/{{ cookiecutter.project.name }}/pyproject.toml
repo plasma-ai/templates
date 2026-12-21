@@ -5,6 +5,13 @@ version = "{{ cookiecutter.project.version }}"
 description = "{{ cookiecutter.project.description }}"
 readme = "README.md"
 requires-python = "{{ cookiecutter.python }}"
+license-files = [
+    "THIRD-PARTY-NOTICES.txt",
+    "toolchain-licenses/compiler-builtins/LICENSE.txt",
+    "toolchain-licenses/compiler-builtins/libm/LICENSE.txt",
+    "toolchain-licenses/musl/COPYRIGHT",
+    "toolchain-licenses/rust/COPYRIGHT-library.html",
+]
 authors = [
 {%- for author in cookiecutter.project.authors %}
     { name = "{{ author.name }}", email = "{{ author.email }}" },
@@ -52,6 +59,8 @@ cache-keys = [
     { file = "Cargo.toml" },
     { file = "Cargo.lock" },
     { file = "rust-toolchain.toml" },
+    { file = "THIRD-PARTY-NOTICES.txt" },
+    { file = "toolchain-licenses/**/*" },
     { file = "crates/**/Cargo.toml" },
     { file = "crates/**/*.rs" },
     { file = "{{ cookiecutter.project.name }}/skills/**/*" },

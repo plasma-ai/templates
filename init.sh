@@ -140,7 +140,7 @@ if [[ ! -f "$(dirname "$0")/$TEMPLATE/cookiecutter.json" ]]; then
     echo "Error: unknown template: $TEMPLATE" >&2
     exit 1
 fi
-if [[ -e "$NAME" ]]; then
+if [[ -e "$NAME" || -L "$NAME" ]]; then
     echo "Error: $NAME already exists" >&2
     exit 1
 fi
@@ -161,16 +161,30 @@ if ! command -v python3 &>/dev/null; then
     exit 1
 fi
 
-# create project from template via cruft
-cruft create "https://github.com/$ORG/templates.git" --no-input --directory="$TEMPLATE" -E "$CONTEXT"
+# Cruft fetches the remote template, which can pin a different cargo-about
+# version than the local checkout. Check the rendered workflow before moving
+# the scaffold into place so a failed check leaves the name free for a retry.
+STAGING=$(mktemp -d "$PWD/.cruft.XXXXXXXX")
+trap 'rm -rf -- "$STAGING"' EXIT
+cruft create "https://github.com/$ORG/templates.git" --no-input --directory="$TEMPLATE" \
+    --output-dir "$STAGING" -E "$CONTEXT"
 
 # cookiecutter names the output dir from project.name; rename when the
 # repository name differs (e.g. an import package with underscores)
 # pass the path as argv, not spliced into the program text -- splicing
 # breaks on quotes and backslashes in the path
 SCAFFOLD=$(python3 -c "import json, sys; print(json.load(open(sys.argv[1], encoding='utf-8'))['project']['name'])" "$CONTEXT")
-if [[ "$SCAFFOLD" != "$NAME" ]]; then
-    mv "$SCAFFOLD" "$NAME"
+if [[ -f "$STAGING/$SCAFFOLD/about.toml" ]]; then
+    WORKFLOW="$STAGING/$SCAFFOLD/.github/workflows/build.yaml"
+    ABOUT=$(sed -n 's/^ *tool: cargo-about@//p' "$WORKFLOW")
+    if [[ -z "$ABOUT" ]]; then
+        echo "Error: the build workflow must pin cargo-about" >&2
+        exit 1
+    fi
+    if [[ "$(cargo about --version 2>/dev/null)" != "cargo-about $ABOUT" ]]; then
+        echo "Error: cargo-about $ABOUT is required (cargo install --locked --features cli cargo-about@$ABOUT)" >&2
+        exit 1
+    fi
 fi
 
 # default git branch from the context (cookiecutter default: main); the
@@ -178,11 +192,12 @@ fi
 # below must match
 BRANCH=$(python3 -c "import json, sys; print(json.load(open(sys.argv[1], encoding='utf-8')).get('branch', 'main'))" "$CONTEXT")
 
-echo "Created $NAME from the $TEMPLATE template"
-
 # ------ post-scaffolding setup
 
-cd "$NAME"
+# finish the generated files in staging so a failed fetch or license
+# check leaves the project name available for a retry
+PARENT="$PWD"
+cd "$STAGING/$SCAFFOLD"
 ln -s AGENTS.md CLAUDE.md
 
 # generate the Cargo lockfile for the initial commit -- a template cannot
@@ -192,6 +207,30 @@ ln -s AGENTS.md CLAUDE.md
 if [[ -f Cargo.toml ]]; then
     cargo generate-lockfile -q
 fi
+
+# write the license notices of the crates the lockfile names, for the same
+# reason; the build job writes them again and fails where they differ
+if [[ -f about.toml ]]; then
+    cargo fetch --locked -q
+    cargo about generate --frozen --fail --manifest-path "crates/${SCAFFOLD//_/-}-cli/Cargo.toml" \
+        --config about.toml --output-file THIRD-PARTY-NOTICES.txt about.hbs
+fi
+
+# copy the notices the build checks against the pinned toolchain
+if [[ -f rust-toolchain.toml ]]; then
+    rustup component add rust-src
+    SYSROOT=$(rustc --print sysroot)
+    BUILTINS="$SYSROOT/lib/rustlib/src/rust/library/compiler-builtins"
+    mkdir -p toolchain-licenses/rust toolchain-licenses/compiler-builtins/libm
+    cp "$SYSROOT/share/doc/rust/COPYRIGHT-library.html" toolchain-licenses/rust/
+    cp "$BUILTINS/LICENSE.txt" toolchain-licenses/compiler-builtins/
+    cp "$BUILTINS/libm/LICENSE.txt" toolchain-licenses/compiler-builtins/libm/
+fi
+
+cd "$PARENT"
+mv "$STAGING/$SCAFFOLD" "$NAME"
+echo "Created $NAME from the $TEMPLATE template"
+cd "$NAME"
 
 # initialize git on the context's default branch
 # -q: suppress git's init/commit chatter; the initialized summary below

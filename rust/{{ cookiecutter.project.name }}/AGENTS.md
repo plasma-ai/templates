@@ -30,11 +30,14 @@ below):
 # install the pinned Rust toolchain (reads rust-toolchain.toml)
 rustup toolchain install
 
-# install the cargo tools, at the versions the workflows' tool: lines name
-cargo install --locked cargo-nextest@<version> cargo-deny@<version> cargo-shear@<version>
+# Developer tools can require a newer compiler than the project.
+# Use the versions pinned by the workflows with the current stable compiler.
+rustup toolchain install stable
+cargo +stable install --locked cargo-nextest@<version> cargo-deny@<version> cargo-shear@<version>
+cargo +stable install --locked --features cli cargo-about@<version>
 
 # install the snapshot review tool (local only: no workflow uses it)
-cargo install --locked cargo-insta
+cargo +stable install --locked cargo-insta
 
 # install dev dependencies and the binary (creates a .venv if none is active)
 ./install.sh --groups=lint,docs
@@ -56,10 +59,64 @@ uv run --no-sync pre-commit run [--all-files]
 # run supply-chain checks
 cargo deny --locked check bans licenses sources
 cargo shear --locked
+
+# write the license notices again after a change to Cargo.lock
+cargo fetch --locked
+cargo about generate --frozen --fail --manifest-path crates/{{ cookiecutter.project.name | replace('_', '-') }}-cli/Cargo.toml \
+    --config about.toml --output-file THIRD-PARTY-NOTICES.txt about.hbs
+
+# copy the toolchain's notices again after a change of the pinned toolchain
+rustup component add rust-src
+SYSROOT=$(rustc --print sysroot)
+mkdir -p toolchain-licenses/rust
+cp "$SYSROOT/share/doc/rust/COPYRIGHT-library.html" toolchain-licenses/rust/
+cp "$SYSROOT/lib/rustlib/src/rust/library/compiler-builtins/LICENSE.txt" toolchain-licenses/compiler-builtins/
+cp "$SYSROOT/lib/rustlib/src/rust/library/compiler-builtins/libm/LICENSE.txt" toolchain-licenses/compiler-builtins/libm/
 ```
 
 The Cargo workspace under `crates/` is tested with `cargo-nextest`, and the
 pre-commit hooks run `cargo fmt` and `cargo clippy` on it.
+
+The wheels and the sdist carry the license texts of the code the binary links.
+The `license` expression in `pyproject.toml`, if set, names the project's own
+license. Include the project's license files in `license-files` and in the
+`[tool.uv]` cache keys so `uv sync` picks up edits to them. An explicit
+`license-files` list disables maturin's search for root files whose names start
+with `LICENSE`, `LICENCE`, `COPYING`, `NOTICE` or `AUTHORS`. CI checks that the
+list covers these files and that each archive includes every file matched by
+each entry. A pattern that matches nothing also fails the check.
+
+- **`THIRD-PARTY-NOTICES.txt`** holds the license text of every crate the binary
+  links, for each target a wheel or the sdist builds, as `cargo-about` writes it
+  from `about.toml` and `about.hbs`. A change to `Cargo.lock` writes it again in
+  the same commit, with the commands above; the `build` job writes it again and
+  fails where it differs. A crate that ships no license file gets the SPDX
+  template, whose copyright line is a placeholder, so `about.hbs` prints the
+  copyright line of the crate's repository under its name, as it does for
+  `include_dir`. A crate with a license outside `accepted` fails the generation,
+  as it fails `cargo deny`, and is added to both lists together.
+- **`toolchain-licenses/`** holds the notices of the toolchain code the binary
+  links statically. When changing the pinned toolchain, copy the notices byte
+  for byte with the commands above and include them in the same commit. The
+  `build` job checks the standard library and compiler-builtins notices against
+  the toolchain.
+  - `toolchain-licenses/rust/COPYRIGHT-library.html` is the notice of the
+    standard library, which every binary links. Each release has its own copy.
+    `init.sh` takes it from `share/doc/rust/COPYRIGHT-library.html` under
+    `rustc --print sysroot`.
+  - `toolchain-licenses/compiler-builtins/` holds the `LICENSE.txt` and
+    `libm/LICENSE.txt` of `library/compiler-builtins/` in the toolchain's
+    `rust-src` component, under `lib/rustlib/src/rust/`. Every binary links
+    routines of compiler-builtins.
+  - `toolchain-licenses/musl/COPYRIGHT` covers the musl releases listed in
+    `toolchain-licenses/musl/RELEASES`, one per line. Each musllinux wheel job
+    reads the linked release from
+    `lib/rustlib/<target>/lib/self-contained/libc.a` under the sysroot and fails
+    if `RELEASES` omits it. Add a release to the list if its `COPYRIGHT` is the
+    same. If it differs, replace both the file and the list.
+
+The top-level `exclude` in `.pre-commit-config.yaml` leaves
+`THIRD-PARTY-NOTICES.txt` and `toolchain-licenses/` as written.
 
 ## Consistency
 
