@@ -140,7 +140,7 @@ if [[ ! -f "$(dirname "$0")/$TEMPLATE/cookiecutter.json" ]]; then
     echo "Error: unknown template: $TEMPLATE" >&2
     exit 1
 fi
-if [[ -e "$NAME" ]]; then
+if [[ -e "$NAME" || -L "$NAME" ]]; then
     echo "Error: $NAME already exists" >&2
     exit 1
 fi
@@ -186,18 +186,18 @@ if [[ -f "$STAGING/$SCAFFOLD/about.toml" ]]; then
         exit 1
     fi
 fi
-mv "$STAGING/$SCAFFOLD" "$NAME"
 
 # default git branch from the context (cookiecutter default: main); the
 # generated CI triggers and badges are branch-specific, so the git setup
 # below must match
 BRANCH=$(python3 -c "import json, sys; print(json.load(open(sys.argv[1], encoding='utf-8')).get('branch', 'main'))" "$CONTEXT")
 
-echo "Created $NAME from the $TEMPLATE template"
-
 # ------ post-scaffolding setup
 
-cd "$NAME"
+# finish the generated files in staging so a failed fetch or license
+# check leaves the project name available for a retry
+PARENT="$PWD"
+cd "$STAGING/$SCAFFOLD"
 ln -s AGENTS.md CLAUDE.md
 
 # generate the Cargo lockfile for the initial commit -- a template cannot
@@ -216,12 +216,21 @@ if [[ -f about.toml ]]; then
         --config about.toml --output-file THIRD-PARTY-NOTICES.txt about.hbs
 fi
 
-# copy the standard library's notice from the pinned toolchain -- it changes
-# with each release, so a template cannot ship it
+# copy the notices the build checks against the pinned toolchain
 if [[ -f rust-toolchain.toml ]]; then
-    mkdir -p toolchain-licenses/rust
-    cp "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" toolchain-licenses/rust/
+    rustup component add rust-src
+    SYSROOT=$(rustc --print sysroot)
+    BUILTINS="$SYSROOT/lib/rustlib/src/rust/library/compiler-builtins"
+    mkdir -p toolchain-licenses/rust toolchain-licenses/compiler-builtins/libm
+    cp "$SYSROOT/share/doc/rust/COPYRIGHT-library.html" toolchain-licenses/rust/
+    cp "$BUILTINS/LICENSE.txt" toolchain-licenses/compiler-builtins/
+    cp "$BUILTINS/libm/LICENSE.txt" toolchain-licenses/compiler-builtins/libm/
 fi
+
+cd "$PARENT"
+mv "$STAGING/$SCAFFOLD" "$NAME"
+echo "Created $NAME from the $TEMPLATE template"
+cd "$NAME"
 
 # initialize git on the context's default branch
 # -q: suppress git's init/commit chatter; the initialized summary below

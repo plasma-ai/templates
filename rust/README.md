@@ -16,7 +16,9 @@ binary wheel.
 Rendering the template runs `cargo fmt`, so `cruft create`, `cruft update` and
 `cruft diff` all need cargo and the toolchain the context pins. `init.sh` writes
 the project's `Cargo.lock` and, with cargo-about, its `THIRD-PARTY-NOTICES.txt`,
-and copies the standard library's notice from the pinned toolchain.
+installs the pinned toolchain's `rust-src` component and copies the standard
+library and compiler-builtins notices. If generation fails, fix the error and
+rerun `init.sh` with the same project name.
 
 ## What You Get
 
@@ -110,7 +112,7 @@ template changes before scaffolding.
    - `default_python` — Python version for `.python-version`, CI, and Read the
      Docs (required)
    - `rust_toolchain` — exact stable Rust release for `rust-toolchain.toml` and
-     `rust-version`, e.g. `1.100.0`, 1.90.0 or later (required)
+     `rust-version`, e.g. `1.100.0`, 1.97.0 or later (required)
    - `project.name` — tool name (binary, skill folder and crate prefix), in
      lowercase letters, digits and underscores, starting with a letter
    - `project.package` — PyPI package name (for install commands and badges)
@@ -151,7 +153,8 @@ uv run --no-sync cruft check
 uv run --no-sync cruft update
 ```
 
-If the project pins Rust below 1.90.0, pass
+The build and pre-commit checks use Cargo's warnings setting, which requires
+Rust 1.97.0. If the project pins an older release, pass
 `--variables-to-update '{"rust_toolchain":"1.100.0"}'` to `cruft update`,
 substituting the exact release you want. The template checks the pin before
 rendering.

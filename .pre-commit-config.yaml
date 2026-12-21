@@ -21,7 +21,9 @@ repos:
       - id: check-yaml
         exclude: '\{\{'
       - id: trailing-whitespace
+        exclude: ^rust/[^/]+/toolchain-licenses/
       - id: end-of-file-fixer
+        exclude: ^rust/[^/]+/toolchain-licenses/
       - id: check-merge-conflict
       - id: detect-private-key
   - repo: https://github.com/scop/pre-commit-shfmt
