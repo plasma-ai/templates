@@ -315,16 +315,23 @@ fn project_install_requires_a_reliable_index_in_a_repository() -> TestResult {
     Ok(())
 }
 
-/// Resolve both destinations first, so a loop in the second leaves the
-/// first untouched.
+/// A loop or a file at the second destination must leave the first untouched.
 #[test]
 fn an_unresolvable_second_destination_leaves_the_first_untouched() -> TestResult {
-    let sandbox = Sandbox::new()?;
-    let work = sandbox.work();
-    unix::fs::symlink(".agents", work.join(".agents"))?;
-    let output = sandbox.run(&["install", "--project"])?;
-    assert_eq!(output.status.code(), Some(2), "{output}");
-    assert!(!work.join(".claude").exists());
+    for looped in [false, true] {
+        let sandbox = Sandbox::new()?;
+        let work = sandbox.work();
+        let agents = work.join(".agents");
+        if looped {
+            unix::fs::symlink(".agents", &agents)?;
+        } else {
+            fs::create_dir(&agents)?;
+            fs::write(agents.join("skills"), "a file")?;
+        }
+        let output = sandbox.run(&["install", "--project"])?;
+        assert_eq!(output.status.code(), Some(2), "{output}");
+        assert!(!work.join(".claude").exists());
+    }
     Ok(())
 }
 

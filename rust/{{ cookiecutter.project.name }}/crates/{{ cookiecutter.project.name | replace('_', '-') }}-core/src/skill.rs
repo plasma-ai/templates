@@ -34,11 +34,11 @@ static SKILLS: Dir<'_> = include_dir!("$CARGO_MANIFEST_DIR/../../{{ cookiecutter
 /// unpacks a source archive into and may delete later. A git install builds in
 /// a checkout of its own in the installer's cache, which [`link`] cannot tell
 /// from a development clone.
-pub const CHECKOUT_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../..");
+pub const CHECKOUT_DIR: &str = env!("SKILL_CHECKOUT_DIR");
 
 /// The skills folder of the clone this crate was built in, which the bundled
 /// skills are embedded from.
-pub const SOURCE_DIR: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/../../{{ cookiecutter.project.name }}/skills");
+pub const SOURCE_DIR: &str = concat!(env!("SKILL_CHECKOUT_DIR"), "/{{ cookiecutter.project.name }}/skills");
 
 /// The skills folder of a checkout, relative to its root.
 const CHECKOUT_SKILLS: &str = "{{ cookiecutter.project.name }}/skills";
@@ -477,7 +477,14 @@ fn resolve(agent: PathBuf, required: &mut Vec<PathBuf>) -> Result<Destination, P
             }
             resolved.push(part);
             match fs::symlink_metadata(&resolved) {
-                Ok(metadata) if !metadata.is_symlink() => continue,
+                Ok(metadata) if !metadata.is_symlink() => {
+                    // The next lookup checks every directory except the last.
+                    if !metadata.is_dir() && parts.as_path().as_os_str().is_empty() {
+                        return Err(io::Error::from(io::ErrorKind::NotADirectory))
+                            .with_path(&resolved);
+                    }
+                    continue;
+                }
                 Ok(_) => {}
                 Err(error) if error.kind() == io::ErrorKind::NotFound => continue,
                 Err(error) => return Err(error).with_path(&resolved),
@@ -558,6 +565,34 @@ mod tests {
                     .is_file()
             );
         }
+        Ok(())
+    }
+
+    /// A branch switch can remove the crate but keep the checkout's skills.
+    #[test]
+    fn a_copy_protects_the_source_after_the_crate_moves() -> anyhow::Result<()> {
+        let root = tempfile::tempdir()?;
+        let skills = root.path().join(CHECKOUT_SKILLS);
+        let skill = skills.join("{{ cookiecutter.project.name }}");
+        fs::create_dir_all(&skill)?;
+        let draft = skill.join("SKILL.md");
+        fs::File::create(&draft)?.write_all(b"local edits")?;
+        fs::create_dir(root.path().join(".agents"))?;
+        unix::fs::symlink(&skills, root.path().join(".agents/skills"))?;
+
+        // Replay the binary's source path in a checkout with no crates.
+        let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let checkout = manifest.ancestors().nth(2).unwrap();
+        let source = root
+            .path()
+            .join(Path::new(SOURCE_DIR).strip_prefix(checkout)?);
+        let root_dir = Root::Home(root.path());
+        assert!(matches!(
+            copy_skills::<InstallSkillsError>(root_dir, &source, |_| Ok(())),
+            Err(InstallSkillsError::PrepareDirectory(_))
+        ));
+        assert!(!root.path().join(".claude").exists());
+        assert_eq!(fs::read(draft)?, b"local edits");
         Ok(())
     }
 
