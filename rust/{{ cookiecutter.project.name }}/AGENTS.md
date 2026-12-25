@@ -19,6 +19,9 @@ below):
   an approach. Consider alternatives and base each choice on the problem and
   known constraints. Do not choose an approach for convenience or overfit it to
   the cases tried during development (Principled Solutions).
+- **Anticipate the user's criticisms.** Before sharing an answer, a plan, or a
+  change, ask "What would the user send back, and why?" Address valid objections
+  within scope first (Principled Solutions).
 
 ## Overview
 
@@ -248,6 +251,15 @@ easiest to try.
   chose the wrong approach. Find the cause or revisit the choice instead of
   adding a workaround. If a stopgap is necessary, state the problem it covers,
   its limits, and when it can be removed.
+- **Test the strongest objections.** Predict the user's criticisms when choosing
+  an approach and again when reviewing the result. Draw on the request, past
+  corrections, and local conventions. If the work is for other readers, consider
+  what they would challenge too. Check whether each objection holds. For
+  example, try a case that might break a proposed fix or check a claim against
+  its source. Fix problems wherever they recur in your work and verify the
+  result. If the evidence supports your choice, keep it and explain any material
+  tradeoff. Do not treat predictions as new requirements. Leave hypothetical
+  objections out of the reply unless asked.
 
 ## Documentation Hygiene
 
